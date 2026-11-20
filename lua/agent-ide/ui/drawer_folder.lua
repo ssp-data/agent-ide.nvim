@@ -27,21 +27,28 @@ function M.describe(node)
   return rows
 end
 
----`K`: the row's folders, one per line with a short label, in the message area (and :messages).
+---`K`: the row's folders, one per line with a short label, in a float at the cursor that stays
+---until the cursor moves (as a hover does); `K` again goes into it, to yank a path.
 ---@param node table|nil
 function M.show(node)
   local rows = M.describe(node)
   if not rows then return notify('no folder for this row') end
   local width = 0
   for _, r in ipairs(rows) do width = math.max(width, vim.fn.strdisplaywidth(r[1])) end
-  local chunks = {}
+  local lines, marks = {}, {}
   for i, r in ipairs(rows) do
-    if i > 1 then chunks[#chunks + 1] = { '\n' } end
-    chunks[#chunks + 1] = { r[1] .. string.rep(' ', width - vim.fn.strdisplaywidth(r[1]) + 2), 'AgentIdeSection' }
-    chunks[#chunks + 1] = { r[2] }
-    if r[3] then chunks[#chunks + 1] = { '  ' .. r[3], 'AgentIdeAge' } end
+    local label = r[1] .. string.rep(' ', width - vim.fn.strdisplaywidth(r[1]) + 2)
+    lines[i] = label .. r[2] .. (r[3] and ('  ' .. r[3]) or '')
+    marks[#marks + 1] = { i - 1, 0, #r[1], 'AgentIdeSection' }
+    if r[3] then marks[#marks + 1] = { i - 1, #label + #r[2] + 2, #lines[i], 'AgentIdeAge' } end
   end
-  vim.api.nvim_echo(chunks, true, {})
+  local buf = vim.lsp.util.open_floating_preview(lines, '', { focus_id = 'agent-ide-folder', border = 'rounded',
+    close_events = { 'CursorMoved', 'BufLeave', 'WinLeave' } })
+  if not buf or not vim.api.nvim_buf_is_valid(buf) then return end
+  local ns = vim.api.nvim_create_namespace('agent-ide-folder')
+  for _, m in ipairs(marks) do
+    vim.api.nvim_buf_set_extmark(buf, ns, m[1], m[2], { end_col = m[3], hl_group = m[4] })
+  end
 end
 
 ---A project for folder `dir`, keyed as the drawer groups sessions: the git root, else the folder

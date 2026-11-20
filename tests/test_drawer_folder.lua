@@ -126,9 +126,18 @@ T['A: the listed folders offered, the picked one gets a project and a new sessio
       if n.type == 'project' and n.project.name == 'fresh' then vim.api.nvim_win_set_cursor(st.win, { i, 0 }) end
     end
   ]])
-  child.lua('vim.api.nvim_echo = function(chunks) _G.echoed = chunks end')
   child.type_keys('K')
-  eq(child.lua_get('_G.echoed'), { { 'fresh  ', 'AgentIdeSection' }, { tmp .. '/fresh' }, { '  git root', 'AgentIdeAge' } })
+  local float = [[(function()
+    for _, w in ipairs(vim.api.nvim_list_wins()) do
+      local lines = vim.api.nvim_buf_get_lines(vim.api.nvim_win_get_buf(w), 0, -1, false)
+      if vim.api.nvim_win_get_config(w).relative ~= '' and lines[1]:find('git root', 1, true) then return lines end
+    end
+    return vim.NIL
+  end)()]]
+  eq(child.lua_get(float), { 'fresh  ' .. tmp .. '/fresh  git root' })
+  -- the cursor moves: it closes
+  child.type_keys('G')
+  wait_for(function() return child.lua_get(float) == vim.NIL end, 'float closed')
 end
 
 T['A without a folder command: a typed path'] = function()
