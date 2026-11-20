@@ -131,7 +131,9 @@ These are the defaults. Pass only what you want to change to `setup()` (or `opts
 ```lua
 require('agent-ide').setup({
   projects_dir = vim.fn.expand('~/.claude/projects'),
-  drawer = { width = 44, side = 'right', legend = true }, -- legend: the state marks at the bottom (gL)
+  -- legend: the state marks at the bottom (gL); folders: the command whose lines `A` offers as
+  -- folders for a new session (false: type a path)
+  drawer = { width = 44, side = 'right', legend = true, folders = { 'zoxide', 'query', '--list' } },
   live = { interval_ms = 5000, cmd = { 'claude', 'agents', '--json' } },
   helper = { enabled = true, path = nil }, -- nil: <plugin root>/helper/target/release/agent-ide-helper
   claude = {
@@ -181,6 +183,7 @@ require('agent-ide').setup({
       open = { '<CR>', 'o' }, fold = 'za', collapse_all = 'z0', expand_all = 'z9', refresh = 'R',
       tmux = { 'gT', '<leader>aT' }, search = { 'S', '<leader>ff', '<leader>S' }, park = 'sP', hide = 'H',
       delete = 'D', yank = 'y', lazygit = 'glg', close = 'q', help = { '?', 'g?' }, graph = 'G', full_diff = 'gd', scope = '<S-Tab>', legend = { 'gL', '<leader>aL' }, close_tmux = 'X', rename = 'r',
+      folder = 'K', add_folder = 'A', -- the row's folder; a new session in a folder you pick
       next_session = ']s', prev_session = '[s' }, -- open the next / previous session of the project
     -- drawer, on prompt rows (elsewhere these keys keep their normal meaning)
     prompts = { edit = 'e', rename = 'r', delete = 'D', yank = 'y', to_library = 'sL' },
@@ -253,6 +256,8 @@ Ages read `now`, `5m`, `3h`, `12d`, then months (`14mo`) and years (`2y`). Colou
 
 **Legend.** The bottom of the drawer explains the state marks: `● input  ◐ running  ● idle  ○ parked  ✓ done  ✗ failed`, each mark in its colour (the marks of your icon set), over one or two lines. It stays put while the list scrolls, never takes the focus and never covers the cursor row (the list scrolls instead). It hides itself while the drawer is shorter than 12 lines or narrower than 24 columns. `gL` (or `<leader>aL`) shows or hides it, and that choice is remembered across restarts (`prefs.json`); `drawer = { legend = false }` is the start before you ever toggled it.
 
+**Folders.** A project row shows only the folder's name, so two projects can look alike. `K` on any row says which folder it stands for: the project's git root (or its folder, when it has no git), and for a session started in a sub-folder or a linked worktree, that folder too. `A` starts a session in a folder Claude has never run in: it lists your [zoxide](https://github.com/ajeetdsouza/zoxide) folders (most used first) in `vim.ui.select`, so a fuzzy picker such as snacks or fzf-lua makes it a fuzzy search, and opens a new session in the folder you pick. The folder needs no git; a sub-folder of a repository joins that repository's project, as sessions do. The project shows in the drawer at once and stays when you send the first prompt. `drawer.folders` is the command whose output is offered, any command that prints one absolute folder per line (for example `{ 'fd', '--type', 'd', '--max-depth', '2', '.', vim.env.HOME .. '/git' }`); without it, or with `false`, `A` asks for a path with folder completion.
+
 **Session names.** A session's title is what Claude Code wrote for it (its own title, else your first prompt), which says little about a session you keep coming back to. `r` on a session row asks for a name of your own; the drawer, the chat's winbar, the buffer names, search results and the footer then show that name instead. Nothing in Claude's files changes, and nothing is inferred: the mapping is a small file of the plugin's, `names.json` (see [Privacy](#privacy)), shared by several Neovims. An empty answer, or the title itself, brings Claude's title back.
 
 **Hidden sessions.** `H` on a session row hides it: nothing is deleted, the session only moves into a collapsed, dimmed `Hidden (n)` group, the last row of its project's `Sessions (n)` section (which counts the visible ones only). `<CR>` or `za` expands the group; its rows open like any other session, and `H` on one shows it again. Hidden sessions do not count for the project's age, order or state mark, except while one needs you: a hidden session that is waiting, busy, done-unread or failed is listed among the normal rows (and counted in the roll-up, the footer and `<leader>an`) for as long as that lasts. A project whose sessions are all hidden still shows, with `Sessions (0)` and its group. Search finds hidden sessions as usual. The list is kept in `hidden.json` (see [Privacy](#privacy)); several Neovims share it.
@@ -320,6 +325,8 @@ In the drawer (`keys.drawer`; the prompt row keys are `keys.prompts`, the sessio
 | `D` | Session row: delete an inactive session, moving it to the plugin's trash after a confirm (see [Deleting sessions](#deleting-sessions)). Prompt row: delete the file (asks first) |
 | `y` | Session row: yank the last prompt sent in it. Prompt row: yank its text (unnamed and `+` registers). Elsewhere Vim's `y` |
 | `<leader>aM` / `<leader>M`, `<C-c>`, `gr` | On a session row, what they do in its chat, for that session and without opening it: pick the model, interrupt (only while Claude works, after a confirm), raw view in the main window. A session without a process takes the model when it starts; one running in another Claude is refused (the raw view still opens). On other rows `<C-c>` keeps its Vim meaning. (The chat's mode key, `<S-Tab>`, is the drawer's scope key, so the mode cycle is not on the row; remap `keys.chat.mode` to have it there) |
+| `K` | Show the folder of the row: its project's git root or folder, a session's own folder |
+| `A` | Pick a folder (zoxide, `drawer.folders`) and start a new session in it (see [Folders](#drawer)) |
 | `X` | Close the Claude that runs the session in a tmux pane, after a confirm (see [Closing terminal sessions](#closing-terminal-sessions)) |
 | `Q`, `<leader>aQ` | On any row: show or hide the queue panel of the chat (see [Queue panel](#queue-panel)); on a session row while no chat is open, open that session with its panel, the focus staying in the drawer |
 | `q` | Close the drawer |

@@ -10,7 +10,9 @@ function M.defaults() return defaults() end
 defaults = function()
   return {
     projects_dir = vim.fn.expand('~/.claude/projects'),
-    drawer = { width = 44, side = 'right', legend = true }, -- legend: the state marks at the bottom (gL)
+    -- legend: the state marks at the bottom (gL); folders: the command whose lines `A` offers
+    -- (folders to start a new session in; false: type a path)
+    drawer = { width = 44, side = 'right', legend = true, folders = { 'zoxide', 'query', '--list' } },
     live = { interval_ms = 5000, cmd = { 'claude', 'agents', '--json' } },
     helper = { enabled = true, path = nil }, -- nil: <plugin root>/helper/target/release/agent-ide-helper
     -- modes: what <S-Tab> cycles through (plugin names; `manual` is Claude's `default`; plan has
@@ -70,6 +72,8 @@ defaults = function()
         rename = 'r', -- a name of your own for the session (prompt rows: keys.prompts.rename)
         lazygit = 'glg', close = 'q', help = { '?', 'g?' }, graph = 'G', full_diff = 'gd', scope = '<S-Tab>',
         legend = { 'gL', '<leader>aL' }, close_tmux = 'X',
+        folder = 'K', -- which folder the row stands for (the git root, the session's folder)
+        add_folder = 'A', -- pick a folder (drawer.folders) and start a new session there
         next_session = ']s', prev_session = '[s' }, -- open the next / previous session of the project
       -- drawer, on prompt rows (elsewhere these keys keep their normal meaning)
       prompts = { edit = 'e', rename = 'r', delete = 'D', yank = 'y', to_library = 'sL' },

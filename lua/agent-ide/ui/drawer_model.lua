@@ -140,6 +140,27 @@ function M.with_unsaved(projects)
   return out
 end
 
+local added = {} -- folders added with `A` (ui/drawer_folder.lua): project key -> project
+
+---Show project `p` (a folder added with `A`) until a scan lists a project with its key.
+---@param p table project, as drawer_folder.project_of makes it
+function M.add_folder(p) added[p.key] = p end
+
+---Projects with the added folders that no scan lists yet in front (newest first), empty.
+---@param projects table[]
+---@return table[]
+function M.with_added(projects)
+  if next(added) == nil then return projects end
+  for _, p in ipairs(projects) do added[p.key] = nil end
+  local extra = vim.tbl_values(added)
+  if #extra == 0 then return projects end
+  table.sort(extra, function(a, b)
+    if a.activity ~= b.activity then return a.activity > b.activity end
+    return a.key < b.key
+  end)
+  return vim.list_extend(extra, projects)
+end
+
 ---Projects in scope (see scope.lua): all of them without `sp`; else the one project keyed
 ---`sp.key`, or, when no session of it is listed yet (a fresh repository), an empty one made from
 ---`sp`, so "+ New session" is there.
