@@ -6,6 +6,13 @@ All notable changes to Agent-IDE.nvim are listed here. The format follows [Keep 
 
 ### Added
 
+- `K` in the drawer shows which folder a row stands for, in a float at the cursor (`K` again: into it, to yank a path): its project's git root (or folder without git), and a session's own folder when it is a sub-folder or worktree (`keys.drawer.folder`).
+- `A` in the drawer starts a new session in a folder Claude has never run in: it offers your zoxide folders in `vim.ui.select` (fuzzy with a picker such as snacks or fzf-lua) and shows the folder's project at once; a symlinked folder joins the project of the folder it points to, where Claude files the session (`keys.drawer.add_folder`). `drawer.folders` sets the command that lists the folders; `false`, or no zoxide, asks for a path.
+
+## [0.3.0] - 2026-11-15
+
+### Added
+
 - **Review comments** in the full diff: `c` on any line opens a small window for a comment to Claude, typed as `BUG: …`, `ISSUE: …`, `NOTE: …`, `DESIGN: …`, `SUGGESTION: …` or `QUESTION: …` (your own kinds under `review.kinds`). Comments show under their line, coloured by kind, in every scope (the uncommitted changes, the branch, its commits, one commit from `Recent commits`), and are kept per work tree in the plugin's state folder across reloads and restarts, never in the repository. `c` on a commented line edits it, `dd` deletes it, `]r` / `[r` step commented lines. The first comment of a review asks which session it is for (the chat under the diff or the project's most recent, a new one, or one from a list). `gs` in the full diff, `gs` or the `review (n)` row in the drawer's `Commits` section, or `:AgentsReview` finishes the review: every pending comment, grouped by commit or scope and each with its path, line and the line's text, goes into the session's prompt above the draft or replacing it (the prompt opens below the diff), or to the clipboard; the comments stay in the diff, marked `↑ in prompt`, until that prompt is sent, so more can be added and `gs` rebuilds the text. `<C-CR>` inside the comment window sends that one comment at once, queued behind a running turn or starting the session. Keys under `keys.full_diff` (`comment`, `delete_comment`, `next_comment`, `prev_comment`, `review`), `keys.review` and `keys.drawer.review`; highlight groups `AgentIdeReview*`. The workflow and a comparison with tuicr, hunk and lumen: `docs/review.md`.
 
 ### Changed
