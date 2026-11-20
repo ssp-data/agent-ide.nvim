@@ -23,16 +23,16 @@ local T = MiniTest.new_set({ hooks = {
 
 T['describe: git root, folder without git, unknown folder, session and work tree folders'] = function()
   local git = { key = '/w/repo', name = 'repo', root = '/w/repo', is_git = true, sessions = {} }
-  eq(folder.describe({ type = 'project', project = git }), { 'project repo: /w/repo (git root)' })
+  eq(folder.describe({ type = 'project', project = git }), { { 'repo', '/w/repo', 'git root' } })
   eq(folder.describe({ type = 'session', project = git, session = { cwd = '/w/repo/sub' } }),
-    { 'project repo: /w/repo (git root)', 'session folder: /w/repo/sub' })
-  eq(folder.describe({ type = 'session', project = git, session = { cwd = '/w/repo' } }), { 'project repo: /w/repo (git root)' })
+    { { 'repo', '/w/repo', 'git root' }, { 'session', '/w/repo/sub' } })
+  eq(folder.describe({ type = 'session', project = git, session = { cwd = '/w/repo' } }), { { 'repo', '/w/repo', 'git root' } })
   eq(folder.describe({ type = 'git_file', project = git, root = '/w/repo-wt' }),
-    { 'project repo: /w/repo (git root)', 'work tree: /w/repo-wt' })
+    { { 'repo', '/w/repo', 'git root' }, { 'worktree', '/w/repo-wt' } })
   local plain = { key = '/w/notes', name = 'notes', is_git = false, missing = true, sessions = {} }
-  eq(folder.describe({ type = 'project', project = plain }), { 'project notes: /w/notes (no git), folder missing' })
+  eq(folder.describe({ type = 'project', project = plain }), { { 'notes', '/w/notes', 'no git, folder missing' } })
   eq(folder.describe({ type = 'project', project = { key = 'old', name = 'old', sessions = {} } }),
-    { 'project old: folder unknown (no session records one)' })
+    { { 'old', '?', 'no session records its folder' } })
   eq(folder.describe({ type = 'hint' }), nil)
   eq(folder.describe(nil), nil)
 end
@@ -45,6 +45,11 @@ T['project_of: keyed by the git root of a sub-folder, else by the folder itself'
   eq({ p.key, p.name, p.root, p.is_git, p.cwd, #p.sessions }, { tmp .. '/repo', 'repo', tmp .. '/repo', true, tmp .. '/repo/sub', 0 })
   p = folder.project_of(tmp .. '/plain')
   eq({ p.key, p.name, p.root, p.is_git, p.cwd }, { tmp .. '/plain', 'plain', nil, false, tmp .. '/plain' })
+  -- a symlink to a sub-folder of the repository: the folder it points to, in the repository's project
+  vim.fn.mkdir(tmp .. '/links', 'p')
+  vim.uv.fs_symlink(tmp .. '/repo/sub', tmp .. '/links/sub')
+  p = folder.project_of(tmp .. '/links/sub')
+  eq({ p.key, p.cwd }, { tmp .. '/repo', tmp .. '/repo/sub' })
 end
 
 T['with_added: added folders in front until a scan lists their key'] = function()
@@ -121,9 +126,9 @@ T['A: the listed folders offered, the picked one gets a project and a new sessio
       if n.type == 'project' and n.project.name == 'fresh' then vim.api.nvim_win_set_cursor(st.win, { i, 0 }) end
     end
   ]])
+  child.lua('vim.api.nvim_echo = function(chunks) _G.echoed = chunks end')
   child.type_keys('K')
-  local notes = child.lua_get('_G.notes')
-  eq(notes[#notes], 'Agent-IDE: project fresh: ' .. tmp .. '/fresh (git root)')
+  eq(child.lua_get('_G.echoed'), { { 'fresh  ', 'AgentIdeSection' }, { tmp .. '/fresh' }, { '  git root', 'AgentIdeAge' } })
 end
 
 T['A without a folder command: a typed path'] = function()

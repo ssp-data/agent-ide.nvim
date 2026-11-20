@@ -6,40 +6,52 @@ local M = {}
 
 local function notify(msg, level) vim.notify('Agent-IDE: ' .. msg, level or vim.log.levels.INFO) end
 
----The folder lines `K` shows for a drawer row, nil when the row has no folder.
+---The folder rows `K` shows for a drawer row ({ label, path, note? }), nil when it has none.
 ---@param node table|nil
----@return string[]|nil
+---@return { [1]: string, [2]: string, [3]: string|nil }[]|nil
 function M.describe(node)
   local p = node and node.project
   if not p then return nil end
-  local lines = {}
+  local rows
   if p.root then
-    lines[1] = 'project ' .. p.name .. ': ' .. p.root .. ' (git root)'
+    rows = { { p.name, p.root, 'git root' } }
   elseif p.key:sub(1, 1) == '/' then
-    lines[1] = 'project ' .. p.name .. ': ' .. p.key .. ' (no git)'
+    rows = { { p.name, p.key, 'no git' } }
   else
-    lines[1] = 'project ' .. p.name .. ': folder unknown (no session records one)'
+    rows = { { p.name, '?', 'no session records its folder' } }
   end
-  if p.missing then lines[1] = lines[1] .. ', folder missing' end
+  if p.missing then rows[1][3] = (rows[1][3] and rows[1][3] .. ', ' or '') .. 'folder missing' end
   local cwd = node.session and node.session.cwd
-  if cwd and cwd ~= (p.root or p.key) then lines[#lines + 1] = 'session folder: ' .. cwd end
-  if node.root and node.root ~= p.root then lines[#lines + 1] = 'work tree: ' .. node.root end
-  return lines
+  if cwd and cwd ~= (p.root or p.key) then rows[#rows + 1] = { 'session', cwd } end
+  if node.root and node.root ~= p.root then rows[#rows + 1] = { 'worktree', node.root } end
+  return rows
 end
 
----`K`: the row's folder in a message (also kept in :messages).
+---`K`: the row's folders, one per line with a short label, in the message area (and :messages).
 ---@param node table|nil
 function M.show(node)
-  local lines = M.describe(node)
-  if not lines then return notify('no folder for this row') end
-  notify(table.concat(lines, '\n'))
+  local rows = M.describe(node)
+  if not rows then return notify('no folder for this row') end
+  local width = 0
+  for _, r in ipairs(rows) do width = math.max(width, vim.fn.strdisplaywidth(r[1])) end
+  local chunks = {}
+  for i, r in ipairs(rows) do
+    if i > 1 then chunks[#chunks + 1] = { '\n' } end
+    chunks[#chunks + 1] = { r[1] .. string.rep(' ', width - vim.fn.strdisplaywidth(r[1]) + 2), 'AgentIdeSection' }
+    chunks[#chunks + 1] = { r[2] }
+    if r[3] then chunks[#chunks + 1] = { '  ' .. r[3], 'AgentIdeAge' } end
+  end
+  vim.api.nvim_echo(chunks, true, {})
 end
 
----A project for folder `dir`, keyed as the drawer groups sessions: the git root, else the folder.
+---A project for folder `dir`, keyed as the drawer groups sessions: the git root, else the folder
+---(symlinks resolved, as Claude does).
 ---@param dir string absolute folder
 ---@return table
 function M.project_of(dir)
   dir = vim.fs.normalize(dir):gsub('(.)/$', '%1')
+  -- Claude records the resolved folder: a symlinked one (~/.config/x -> dotfiles/x) groups there
+  dir = vim.uv.fs_realpath(dir) or dir
   local root = require('agent-ide.project').git_root(dir, vim.uv.os_homedir() or '')
   local key = root or dir
   return { key = key, name = key:match('([^/]*)$'), root = root, is_git = root ~= nil, missing = false,
