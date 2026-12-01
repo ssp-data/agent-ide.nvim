@@ -113,7 +113,7 @@ With [lazy.nvim](https://github.com/folke/lazy.nvim):
 
 Without `cargo` leave out `build`; the plugin uses its Lua backend. If Neovim says that the helper is out of date, the helper binary was built from older sources than the plugin (both must read transcripts by the same rules); see [Settings you may need](#settings-you-may-need).
 
-Lazy-loaded on `cmd = 'Agents'` (or the key above), the plugin starts with the first `:Agents`: until then the other global keys (`<leader>an`, `<leader>as`, `<leader>aP`, `<leader>ar`), `:AgentsSearch`, the footer and the status file for a desktop bar do not exist yet. To have them from the start, load it after startup instead:
+Lazy-loaded on `cmd = 'Agents'` (or the key above), the plugin starts with the first `:Agents`: until then the other global keys (`<leader>an`, `<leader>a;`, `<leader>as`, `<leader>aP`, `<leader>ar`), `:AgentsSearch`, the footer and the status file for a desktop bar do not exist yet. To have them from the start, load it after startup instead:
 
 ```lua
 {
@@ -155,6 +155,7 @@ require('agent-ide').setup({
   keys = {
     toggle = '<leader>aa',
     next_waiting = '<leader>an',
+    recent = '<leader>a;', -- global: back to the session you were in last (again: the one before)
     toggle_review = '<leader>ar', -- global: between the review of the project (the full diff on its newest comment) and its session
     search = '<leader>as', -- search all sessions
     prompt_history = '<leader>aP', -- every prompt, newest first
@@ -171,6 +172,7 @@ require('agent-ide').setup({
       native = { 'gT', '<leader>aT' },
       queue = { 'Q', '<leader>aQ' }, -- the queue panel (Q is Ex mode, which the prompt buffer does not need)
       next_session = ']s', prev_session = '[s', -- next / previous session of the project
+      next_active = ']a', prev_active = '[a', -- next / previous active session of any project
       save_library = '<leader>W', prompts = '<leader>al' },
     -- diff view, on both sides; a one-character key (q, ?, R) only on the left side, since the
     -- right side is your own file, where they stay macro recording, search and Replace mode
@@ -184,7 +186,8 @@ require('agent-ide').setup({
       tmux = { 'gT', '<leader>aT' }, search = { 'S', '<leader>ff', '<leader>S' }, park = 'sP', hide = 'H',
       delete = 'D', yank = 'y', lazygit = 'glg', close = 'q', help = { '?', 'g?' }, graph = 'G', full_diff = 'gd', scope = '<S-Tab>', legend = { 'gL', '<leader>aL' }, close_tmux = 'X', rename = 'r',
       folder = 'K', add_folder = 'A', -- the row's folder; a new session in a folder you pick
-      next_session = ']s', prev_session = '[s' }, -- open the next / previous session of the project
+      next_session = ']s', prev_session = '[s', -- open the next / previous session of the project
+      next_active = ']a', prev_active = '[a' }, -- the next / previous active session of any project
     -- drawer, on prompt rows (elsewhere these keys keep their normal meaning)
     prompts = { edit = 'e', rename = 'r', delete = 'D', yank = 'y', to_library = 'sL' },
     -- commit graph view, buffer-local
@@ -307,6 +310,7 @@ Global:
 | `<leader>as` | Search all sessions (`:AgentsSearch [query]`) |
 | `<leader>aP` | Prompt history: every prompt you sent, newest first |
 | `<leader>an` | Go to the next session that needs you: one waiting for your answer here (oldest ask first), then one waiting in another Claude (jumped to in tmux), then a failed turn, then a finished turn you have not seen; from the first of them, the one after it |
+| `<leader>a;` | Back to the session you were in last, like tmux's last-session: from a file (any buffer outside a chat), the chat you were in last; from a chat, the one before it, so pressing it again jumps between the two. The chat opens in the Agents tab with the prompt focused (`keys.recent`) |
 
 In the drawer (`keys.drawer`; the prompt row keys are `keys.prompts`, the session row keys the chat's, `keys.chat`):
 
@@ -332,6 +336,7 @@ In the drawer (`keys.drawer`; the prompt row keys are `keys.prompts`, the sessio
 | `q` | Close the drawer |
 | `gL`, `<leader>aL` | Show or hide the legend of the state marks (remembered) |
 | `]s`, `[s` | Open the next or previous session of the project (from the session row, else the chat shown); the drawer keeps the focus and its cursor follows |
+| `]a`, `[a` | Open the next or previous active session of any project, whatever the scope: every session that is not parked (working, waiting, idle, done, failed, also one running in another Claude), in the drawer's order with all projects (most recent first), wrapping around, a hidden session skipped while it is idle; from the session row, else the chat shown |
 | `G` | Commit graph of the row's repository (a worktree session: that worktree; see [Commit graph](#commit-graph)) |
 | `gd` | Full diff of the row: its project or section (the branch, or the commits), a commit, or a file with the cursor on it (see [Full diff](#full-diff)) |
 | `gs` | Finish the review of the row's repository: its pending comments into the prompt of a session, or to the clipboard (see [Full diff](#full-diff)); `<CR>` on the `review (n)` row goes back to the review instead (the full diff on its newest comment) |
@@ -372,6 +377,7 @@ In the chat (transcript and prompt buffer, unless noted):
 | `<leader>W` | Prompt: save it to the library (asks for a name; `group/name` makes a folder) |
 | `Q`, `<leader>aQ` | Show or hide the queue panel (see [Queue panel](#queue-panel)) |
 | `]s`, `[s` | Open the next or previous session of the project, in the drawer's order (wraps around, hidden sessions skipped); focus stays where you pressed it and the drawer's cursor follows. In the prompt they replace Vim's spelling motions |
+| `]a`, `[a` | Open the next or previous active session of any project, whatever the scope (not parked; see the drawer's keys); focus stays where you pressed it |
 | `:w`, `:x`, `ZZ` | Prompt: save it (see [Prompts](#prompts)); `:x` and `ZZ` then hide the window |
 | `za` | Toggle fold |
 | `:q` | Prompt: hide the window; the draft stays |
