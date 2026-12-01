@@ -70,7 +70,7 @@ end
 ---Projects as the drawer shows them: those in scope, unsaved new sessions added, your names
 ---on sessions you named, hidden ones grouped.
 local function shown_projects()
-  local projects = names.with(model.with_unsaved(model.in_scope(S.projects, scope.project())))
+  local projects = names.with(model.with_unsaved(model.in_scope(model.with_added(S.projects), scope.project())))
   if not hidden.any() then return projects end
   return model.with_hidden(projects, hidden.is, model.state_of)
 end
@@ -243,6 +243,27 @@ local function toggle_node(node)
   end
 end
 
+-- "+ New session" of project `p`, in `dir` (default: the project's folder).
+local function new_session(p, cwd)
+  local dir = cwd or p.root or p.key
+  -- only an absolute key is a folder: a project without cwd is keyed by a bare directory name
+  if dir:sub(1, 1) ~= '/' or vim.fn.isdirectory(dir) ~= 1 then return notify('project folder not found: ' .. dir) end
+  -- an unsent new session of the project comes back with its draft; a count: a separate one
+  local s = vim.v.count == 0 and model.unsent_new(p.key) or nil
+  if s and cwd and s.cwd ~= cwd then s = nil end -- `A` into another folder of the project
+  if not s then
+    s = session.open({ cwd = dir })
+    model.add_unsaved(s.id, p.key)
+    -- a draft an earlier Neovim left for an unsent new session here: this one takes it
+    local listed = {}
+    for _, pr in ipairs(S.projects) do
+      for _, m in ipairs(pr.sessions) do listed[m.id] = true end
+    end
+    require('agent-ide.ui.drafts').adopt(s, dir, function(id) return listed[id] or session.get(id) ~= nil end)
+  end
+  require('agent-ide.ui.chat').open(s, p)
+end
+
 local actions = {}
 
 function actions.open()
@@ -253,23 +274,7 @@ function actions.open()
     local s = session.open({ id = m.id, cwd = m.cwd or p.root or p.key, path = m.path, title = m.title })
     require('agent-ide.ui.chat').open(s, p)
   elseif node.type == 'new' then
-    local p = node.project
-    local dir = p.root or p.key
-    -- only an absolute key is a folder: a project without cwd is keyed by a bare directory name
-    if dir:sub(1, 1) ~= '/' or vim.fn.isdirectory(dir) ~= 1 then return notify('project folder not found: ' .. dir) end
-    -- an unsent new session of the project comes back with its draft; a count: a separate one
-    local s = vim.v.count == 0 and model.unsent_new(p.key) or nil
-    if not s then
-      s = session.open({ cwd = dir })
-      model.add_unsaved(s.id, p.key)
-      -- a draft an earlier Neovim left for an unsent new session here: this one takes it
-      local listed = {}
-      for _, pr in ipairs(S.projects) do
-        for _, m in ipairs(pr.sessions) do listed[m.id] = true end
-      end
-      require('agent-ide.ui.drafts').adopt(s, dir, function(id) return listed[id] or session.get(id) ~= nil end)
-    end
-    require('agent-ide.ui.chat').open(s, p)
+    new_session(node.project)
   elseif node.type == 'scope' or node.type == 'others' then
     M.set_scope('all')
   elseif node.open then
@@ -497,10 +502,43 @@ end
 function actions.next_session() cycle(1) end
 function actions.prev_session() cycle(-1) end
 
+-- `]a` / `[a`: the next / previous active session of any project (ui/jump.lua), from the session
+-- row under the cursor, else from the chat shown; the drawer keeps the focus.
+local function step_active(offset)
+  local node = current_node()
+  local s = node and node.type == 'session' and node.session or require('agent-ide.ui.chat').current()
+  require('agent-ide.ui.jump').step_active(s, offset)
+end
+function actions.next_active() step_active(1) end
+function actions.prev_active() step_active(-1) end
+
 -- `X`: close the Claude running the session in a tmux pane (ui/tmux_close.lua). Other rows: nothing.
 function actions.close_tmux()
   local node = current_node()
   if node and node.type == 'session' then require('agent-ide.ui.tmux_close').close_row(node) end
+end
+
+-- `K`: which folder the row stands for.
+function actions.folder()
+  require('agent-ide.ui.drawer_folder').show(current_node())
+end
+
+-- `A`: pick a folder and start a new session there; its project shows (open) until a scan lists it.
+function actions.add_folder()
+  local folder = require('agent-ide.ui.drawer_folder')
+  folder.pick(function(dir)
+    if vim.fn.isdirectory(dir) ~= 1 then return notify('not a folder: ' .. dir) end
+    local p = folder.project_of(dir)
+    local known
+    for _, pr in ipairs(S.projects) do
+      if pr.key == p.key then known = pr end
+    end
+    if not known then model.add_folder(p) end
+    S.expanded[p.key] = true
+    if scope.project() and scope.project().key ~= p.key then M.set_scope('all') end
+    render('n:' .. p.key)
+    new_session(known or p, p.cwd)
+  end)
 end
 
 -- The drawer's own keys (`keys.drawer`): name and help text. On a row that has its own handler
@@ -529,7 +567,11 @@ local ACTIONS = {
   { 'legend', 'show or hide the legend of the state marks' },
   { 'next_session', 'open the next session of the project (from the row, else the chat shown)' },
   { 'prev_session', 'open the previous session of the project' },
+  { 'next_active', 'open the next active session of any project (not parked; from the row, else the chat shown)' },
+  { 'prev_active', 'open the previous active session of any project' },
   { 'close_tmux', 'close the Claude running it in a tmux pane (Ctrl-C twice there; asks first)' },
+  { 'folder', 'show the folder of the row: its project\'s git root or folder, the session\'s folder' },
+  { 'add_folder', 'pick a folder (zoxide) and start a new session in it' },
 }
 
 -- `keys.drawer`; with `keys = false` (nothing mapped globally) the drawer keeps its defaults,

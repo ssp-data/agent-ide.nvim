@@ -4,6 +4,13 @@ All notable changes to Agent-IDE.nvim are listed here. The format follows [Keep 
 
 ## [Unreleased]
 
+### Added
+
+- `K` in the drawer shows which folder a row stands for, in a float at the cursor (`K` again: into it, to yank a path): its project's git root (or folder without git), and a session's own folder when it is a sub-folder or worktree (`keys.drawer.folder`).
+- `A` in the drawer starts a new session in a folder Claude has never run in: it offers your zoxide folders in `vim.ui.select` (fuzzy with a picker such as snacks or fzf-lua) and shows the folder's project at once; a symlinked folder joins the project of the folder it points to, where Claude files the session (`keys.drawer.add_folder`). `drawer.folders` sets the command that lists the folders; `false`, or no zoxide, asks for a path.
+- `]a` / `[a` in the drawer and the chat open the next or previous active session (anything not parked: working, waiting, idle, done, failed) of any project, in the drawer's order, also in project scope (`keys.chat.next_active`, `keys.drawer.next_active`). `]s` / `[s` still stay within the project.
+- `<leader>a;` goes back to the session you were in last, from anywhere in Neovim (a file, another tab); from a chat it goes to the one before, so pressing it again jumps between the two, like tmux's last-session (`keys.recent`).
+
 ## [0.3.0] - 2026-11-15
 
 ### Added

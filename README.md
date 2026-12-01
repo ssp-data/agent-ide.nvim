@@ -113,7 +113,7 @@ With [lazy.nvim](https://github.com/folke/lazy.nvim):
 
 Without `cargo` leave out `build`; the plugin uses its Lua backend. If Neovim says that the helper is out of date, the helper binary was built from older sources than the plugin (both must read transcripts by the same rules); see [Settings you may need](#settings-you-may-need).
 
-Lazy-loaded on `cmd = 'Agents'` (or the key above), the plugin starts with the first `:Agents`: until then the other global keys (`<leader>an`, `<leader>as`, `<leader>aP`, `<leader>ar`), `:AgentsSearch`, the footer and the status file for a desktop bar do not exist yet. To have them from the start, load it after startup instead:
+Lazy-loaded on `cmd = 'Agents'` (or the key above), the plugin starts with the first `:Agents`: until then the other global keys (`<leader>an`, `<leader>a;`, `<leader>as`, `<leader>aP`, `<leader>ar`), `:AgentsSearch`, the footer and the status file for a desktop bar do not exist yet. To have them from the start, load it after startup instead:
 
 ```lua
 {
@@ -131,7 +131,9 @@ These are the defaults. Pass only what you want to change to `setup()` (or `opts
 ```lua
 require('agent-ide').setup({
   projects_dir = vim.fn.expand('~/.claude/projects'),
-  drawer = { width = 44, side = 'right', legend = true }, -- legend: the state marks at the bottom (gL)
+  -- legend: the state marks at the bottom (gL); folders: the command whose lines `A` offers as
+  -- folders for a new session (false: type a path)
+  drawer = { width = 44, side = 'right', legend = true, folders = { 'zoxide', 'query', '--list' } },
   live = { interval_ms = 5000, cmd = { 'claude', 'agents', '--json' } },
   helper = { enabled = true, path = nil }, -- nil: <plugin root>/helper/target/release/agent-ide-helper
   claude = {
@@ -153,6 +155,7 @@ require('agent-ide').setup({
   keys = {
     toggle = '<leader>aa',
     next_waiting = '<leader>an',
+    recent = '<leader>a;', -- global: back to the session you were in last (again: the one before)
     toggle_review = '<leader>ar', -- global: between the review of the project (the full diff on its newest comment) and its session
     search = '<leader>as', -- search all sessions
     prompt_history = '<leader>aP', -- every prompt, newest first
@@ -169,6 +172,7 @@ require('agent-ide').setup({
       native = { 'gT', '<leader>aT' },
       queue = { 'Q', '<leader>aQ' }, -- the queue panel (Q is Ex mode, which the prompt buffer does not need)
       next_session = ']s', prev_session = '[s', -- next / previous session of the project
+      next_active = ']a', prev_active = '[a', -- next / previous active session of any project
       save_library = '<leader>W', prompts = '<leader>al' },
     -- diff view, on both sides; a one-character key (q, ?, R) only on the left side, since the
     -- right side is your own file, where they stay macro recording, search and Replace mode
@@ -181,7 +185,9 @@ require('agent-ide').setup({
       open = { '<CR>', 'o' }, fold = 'za', collapse_all = 'z0', expand_all = 'z9', refresh = 'R',
       tmux = { 'gT', '<leader>aT' }, search = { 'S', '<leader>ff', '<leader>S' }, park = 'sP', hide = 'H',
       delete = 'D', yank = 'y', lazygit = 'glg', close = 'q', help = { '?', 'g?' }, graph = 'G', full_diff = 'gd', scope = '<S-Tab>', legend = { 'gL', '<leader>aL' }, close_tmux = 'X', rename = 'r',
-      next_session = ']s', prev_session = '[s' }, -- open the next / previous session of the project
+      folder = 'K', add_folder = 'A', -- the row's folder; a new session in a folder you pick
+      next_session = ']s', prev_session = '[s', -- open the next / previous session of the project
+      next_active = ']a', prev_active = '[a' }, -- the next / previous active session of any project
     -- drawer, on prompt rows (elsewhere these keys keep their normal meaning)
     prompts = { edit = 'e', rename = 'r', delete = 'D', yank = 'y', to_library = 'sL' },
     -- commit graph view, buffer-local
@@ -253,6 +259,8 @@ Ages read `now`, `5m`, `3h`, `12d`, then months (`14mo`) and years (`2y`). Colou
 
 **Legend.** The bottom of the drawer explains the state marks: `● input  ◐ running  ● idle  ○ parked  ✓ done  ✗ failed`, each mark in its colour (the marks of your icon set), over one or two lines. It stays put while the list scrolls, never takes the focus and never covers the cursor row (the list scrolls instead). It hides itself while the drawer is shorter than 12 lines or narrower than 24 columns. `gL` (or `<leader>aL`) shows or hides it, and that choice is remembered across restarts (`prefs.json`); `drawer = { legend = false }` is the start before you ever toggled it.
 
+**Folders.** A project row shows only the folder's name, so two projects can look alike. `K` on any row shows which folder it stands for in a float at the cursor (until the cursor moves; `K` again goes into it, to yank a path), one line per folder with its full path: the project's git root (or its folder, when it has no git), and for a session started in a sub-folder or a linked worktree, that folder too. `A` starts a session in a folder Claude has never run in: it lists your [zoxide](https://github.com/ajeetdsouza/zoxide) folders (most used first) in `vim.ui.select`, so a fuzzy picker such as snacks or fzf-lua makes it a fuzzy search, and opens a new session in the folder you pick. The folder needs no git; a sub-folder of a repository joins that repository's project, as sessions do, and a symlink counts as the folder it points to (Claude records that one). The project shows in the drawer at once and stays when you send the first prompt. `drawer.folders` is the command whose output is offered, any command that prints one absolute folder per line (for example `{ 'fd', '--type', 'd', '--max-depth', '2', '.', vim.env.HOME .. '/git' }`); without it, or with `false`, `A` asks for a path with folder completion.
+
 **Session names.** A session's title is what Claude Code wrote for it (its own title, else your first prompt), which says little about a session you keep coming back to. `r` on a session row asks for a name of your own; the drawer, the chat's winbar, the buffer names, search results and the footer then show that name instead. Nothing in Claude's files changes, and nothing is inferred: the mapping is a small file of the plugin's, `names.json` (see [Privacy](#privacy)), shared by several Neovims. An empty answer, or the title itself, brings Claude's title back.
 
 **Hidden sessions.** `H` on a session row hides it: nothing is deleted, the session only moves into a collapsed, dimmed `Hidden (n)` group, the last row of its project's `Sessions (n)` section (which counts the visible ones only). `<CR>` or `za` expands the group; its rows open like any other session, and `H` on one shows it again. Hidden sessions do not count for the project's age, order or state mark, except while one needs you: a hidden session that is waiting, busy, done-unread or failed is listed among the normal rows (and counted in the roll-up, the footer and `<leader>an`) for as long as that lasts. A project whose sessions are all hidden still shows, with `Sessions (0)` and its group. Search finds hidden sessions as usual. The list is kept in `hidden.json` (see [Privacy](#privacy)); several Neovims share it.
@@ -302,6 +310,7 @@ Global:
 | `<leader>as` | Search all sessions (`:AgentsSearch [query]`) |
 | `<leader>aP` | Prompt history: every prompt you sent, newest first |
 | `<leader>an` | Go to the next session that needs you: one waiting for your answer here (oldest ask first), then one waiting in another Claude (jumped to in tmux), then a failed turn, then a finished turn you have not seen; from the first of them, the one after it |
+| `<leader>a;` | Back to the session you were in last, like tmux's last-session: from a file (any buffer outside a chat), the chat you were in last; from a chat, the one before it, so pressing it again jumps between the two. The chat opens in the Agents tab with the prompt focused (`keys.recent`) |
 
 In the drawer (`keys.drawer`; the prompt row keys are `keys.prompts`, the session row keys the chat's, `keys.chat`):
 
@@ -320,11 +329,14 @@ In the drawer (`keys.drawer`; the prompt row keys are `keys.prompts`, the sessio
 | `D` | Session row: delete an inactive session, moving it to the plugin's trash after a confirm (see [Deleting sessions](#deleting-sessions)). Prompt row: delete the file (asks first) |
 | `y` | Session row: yank the last prompt sent in it. Prompt row: yank its text (unnamed and `+` registers). Elsewhere Vim's `y` |
 | `<leader>aM` / `<leader>M`, `<C-c>`, `gr` | On a session row, what they do in its chat, for that session and without opening it: pick the model, interrupt (only while Claude works, after a confirm), raw view in the main window. A session without a process takes the model when it starts; one running in another Claude is refused (the raw view still opens). On other rows `<C-c>` keeps its Vim meaning. (The chat's mode key, `<S-Tab>`, is the drawer's scope key, so the mode cycle is not on the row; remap `keys.chat.mode` to have it there) |
+| `K` | Show the folder of the row: its project's git root or folder, a session's own folder |
+| `A` | Pick a folder (zoxide, `drawer.folders`) and start a new session in it (see [Folders](#drawer)) |
 | `X` | Close the Claude that runs the session in a tmux pane, after a confirm (see [Closing terminal sessions](#closing-terminal-sessions)) |
 | `Q`, `<leader>aQ` | On any row: show or hide the queue panel of the chat (see [Queue panel](#queue-panel)); on a session row while no chat is open, open that session with its panel, the focus staying in the drawer |
 | `q` | Close the drawer |
 | `gL`, `<leader>aL` | Show or hide the legend of the state marks (remembered) |
 | `]s`, `[s` | Open the next or previous session of the project (from the session row, else the chat shown); the drawer keeps the focus and its cursor follows |
+| `]a`, `[a` | Open the next or previous active session of any project, whatever the scope: every session that is not parked (working, waiting, idle, done, failed, also one running in another Claude), in the drawer's order with all projects (most recent first), wrapping around, a hidden session skipped while it is idle; from the session row, else the chat shown |
 | `G` | Commit graph of the row's repository (a worktree session: that worktree; see [Commit graph](#commit-graph)) |
 | `gd` | Full diff of the row: its project or section (the branch, or the commits), a commit, or a file with the cursor on it (see [Full diff](#full-diff)) |
 | `gs` | Finish the review of the row's repository: its pending comments into the prompt of a session, or to the clipboard (see [Full diff](#full-diff)); `<CR>` on the `review (n)` row goes back to the review instead (the full diff on its newest comment) |
@@ -365,6 +377,7 @@ In the chat (transcript and prompt buffer, unless noted):
 | `<leader>W` | Prompt: save it to the library (asks for a name; `group/name` makes a folder) |
 | `Q`, `<leader>aQ` | Show or hide the queue panel (see [Queue panel](#queue-panel)) |
 | `]s`, `[s` | Open the next or previous session of the project, in the drawer's order (wraps around, hidden sessions skipped); focus stays where you pressed it and the drawer's cursor follows. In the prompt they replace Vim's spelling motions |
+| `]a`, `[a` | Open the next or previous active session of any project, whatever the scope (not parked; see the drawer's keys); focus stays where you pressed it |
 | `:w`, `:x`, `ZZ` | Prompt: save it (see [Prompts](#prompts)); `:x` and `ZZ` then hide the window |
 | `za` | Toggle fold |
 | `:q` | Prompt: hide the window; the draft stays |

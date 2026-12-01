@@ -32,6 +32,7 @@ function M.setup(opts)
     search = { function() M.search() end, 'search all sessions' },
     prompt_history = { function() M.prompt_history() end, 'prompt history' },
     toggle_review = { function() M.toggle_review() end, 'jump between the review and its session' },
+    recent = { function() M.recent() end, 'back to the session you were in last' },
   }
   for name, g in pairs(globals) do
     local list = require('agent-ide.util.keys').list(keys[name])
@@ -64,6 +65,13 @@ end
 function M.next_waiting()
   require('agent-ide.ui.highlights').setup()
   require('agent-ide.ui.waiting').next_waiting()
+end
+
+---Back to the session you were in last: from a chat the one before it (pressed again, back),
+---from anywhere else the last one; its chat opens in the Agents tab.
+function M.recent()
+  require('agent-ide.ui.highlights').setup()
+  require('agent-ide.ui.jump').back()
 end
 
 ---Pick a prompt (saved prompts of the chat's project, the library, Claude's commands and

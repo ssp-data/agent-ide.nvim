@@ -10,7 +10,9 @@ function M.defaults() return defaults() end
 defaults = function()
   return {
     projects_dir = vim.fn.expand('~/.claude/projects'),
-    drawer = { width = 44, side = 'right', legend = true }, -- legend: the state marks at the bottom (gL)
+    -- legend: the state marks at the bottom (gL); folders: the command whose lines `A` offers
+    -- (folders to start a new session in; false: type a path)
+    drawer = { width = 44, side = 'right', legend = true, folders = { 'zoxide', 'query', '--list' } },
     live = { interval_ms = 5000, cmd = { 'claude', 'agents', '--json' } },
     helper = { enabled = true, path = nil }, -- nil: <plugin root>/helper/target/release/agent-ide-helper
     -- modes: what <S-Tab> cycles through (plugin names; `manual` is Claude's `default`; plan has
@@ -31,6 +33,7 @@ defaults = function()
       next_waiting = '<leader>an', -- global: the next session that needs you
       search = '<leader>as', -- global: search all sessions (titles, prompts, answers)
       prompt_history = '<leader>aP', -- global: every prompt, newest first
+      recent = '<leader>a;', -- global: back to the session you were in last (again: the one before)
       toggle_review = '<leader>ar', -- global: between the review of the project (the full diff on its newest comment) and its session
       -- the search picker's query line; each a key, a list of keys, or false (close: normal mode)
       search_picker = { next = { '<C-n>', '<Down>' }, prev = { '<C-p>', '<Up>' }, open = '<CR>', copy = '<C-y>',
@@ -54,6 +57,8 @@ defaults = function()
         -- next / previous session of the project, in the drawer's order (also in the drawer;
         -- in the prompt buffer this takes over Vim's ]s / [s spelling motions)
         next_session = ']s', prev_session = '[s',
+        -- next / previous active session (not parked) of any project, whatever the scope
+        next_active = ']a', prev_active = '[a',
         prompts = '<leader>al' }, -- pick a prompt (skills, commands, library, saved)
       -- diff view, buffer-local on both sides; a one-character key (q, ?, R) only on the plugin's
       -- side, since the right side is your own file (there: macro, search, Replace stay yours).
@@ -70,7 +75,10 @@ defaults = function()
         rename = 'r', -- a name of your own for the session (prompt rows: keys.prompts.rename)
         lazygit = 'glg', close = 'q', help = { '?', 'g?' }, graph = 'G', full_diff = 'gd', scope = '<S-Tab>',
         legend = { 'gL', '<leader>aL' }, close_tmux = 'X',
-        next_session = ']s', prev_session = '[s' }, -- open the next / previous session of the project
+        folder = 'K', -- which folder the row stands for (the git root, the session's folder)
+        add_folder = 'A', -- pick a folder (drawer.folders) and start a new session there
+        next_session = ']s', prev_session = '[s', -- open the next / previous session of the project
+        next_active = ']a', prev_active = '[a' }, -- the next / previous active session of any project
       -- drawer, on prompt rows (elsewhere these keys keep their normal meaning)
       prompts = { edit = 'e', rename = 'r', delete = 'D', yank = 'y', to_library = 'sL' },
       -- commit graph view, buffer-local; each a key, a list of keys, or false

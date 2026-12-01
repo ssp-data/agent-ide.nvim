@@ -35,11 +35,12 @@ A Neovim plugin that manages Claude Code sessions from inside Neovim: a drawer w
 | `lua/agent-ide/ui/prompt_label.lua` | the prompt window's winbar (`↑ title · model`); which session a prompt window should follow |
 | `lua/agent-ide/ui/queue.lua`, `queue_edit.lua`, `queue_activity.lua` | the queue panel (`Q`): prompts sent, running and queued, left of the transcript; `e`, `dd`, `J`, `K` on queued ones; below them the session's size and its turn's requests and subagents |
 | `lua/agent-ide/session/activity.lua` | what a turn does, from the stream's `call`, `task`, `thinking` and `result` actions and the Agent and TodoWrite calls (pure): requests and tokens, a cache written again, subagents, background shells, todos, the last turn per model |
-| `lua/agent-ide/ui/drawer_legend.lua`, `drawer_session_keys.lua` | the drawer's legend of state marks (`gL`, remembered in `prefs.json`); the chat's keys on a session row |
+| `lua/agent-ide/ui/drawer_legend.lua`, `drawer_session_keys.lua`, `drawer_folder.lua` | the drawer's legend of state marks (`gL`, remembered in `prefs.json`); the chat's keys on a session row; a row's folder (`K`) and a new session in a picked folder (`A`, zoxide by default) |
 | `lua/agent-ide/ui/graph.lua`, `graph_render.lua`, `graph_keys.lua`, `graph_context.lua` | commit graph: window, pure lane layout, keys, which repository |
 | `lua/agent-ide/ui/fulldiff.lua`, `fulldiff_render.lua`, `fulldiff_keys.lua`, `fulldiff_open.lua`, `fulldiff_cursor.lua` | full diff (`gd`, `:AgentsDiff`): window and reload, pure rendering of a patch into lines and folds, keys, a drawer row to its scope and `<CR>` into the side-by-side view, cursor and fold state across redraws |
 | `lua/agent-ide/ui/tmux_close.lua`, `tmux_verify.lua` | closing a Claude in a tmux pane (`X`, `:AgentsCloseIdle`); the checks before any key is typed |
 | `lua/agent-ide/ui/delete.lua`, `lua/agent-ide/trash.lua`, `trash_fs.lua`, `trash_history.lua` | deleting a session (`D`) into the trash, `:AgentsTrash` restore and empty |
+| `lua/agent-ide/ui/jump.lua` | jumps across projects: `]a` / `[a` through the active (not parked) sessions in the drawer's order, `<leader>a;` back to the session you were in last (the history of chats entered) |
 | `lua/agent-ide/ui/search_hl.lua` | marks of a search query in a transcript window (`]n`, `[n`) |
 | `lua/agent-ide/ui/bufname.lua` | names of the plugin's buffers (`agents://<project>/<title>`, …) |
 | `lua/agent-ide/hidden.lua` | hidden sessions (`H`), kept in `hidden.json` |

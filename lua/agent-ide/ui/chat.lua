@@ -208,6 +208,11 @@ local function setup_autocmds()
     later()
   end })
   api.nvim_create_autocmd('TabLeave', { group = augroup, callback = later })
+  -- the session you were in last, for <leader>a; (ui/jump.lua)
+  api.nvim_create_autocmd('BufEnter', { group = augroup, callback = function(ev)
+    local c = by_buf[ev.buf]
+    if c then require('agent-ide.ui.jump').touch(c.s.id) end
+  end })
   -- the winbar fits its window: computed again for a transcript window that changed size
   api.nvim_create_autocmd('WinResized', { group = augroup, callback = function()
     local seen = {}
@@ -426,6 +431,7 @@ function M.open(s, project)
   update_visible()
   local queue = package.loaded['agent-ide.ui.queue']
   if queue then queue.follow(s) end -- an open queue panel shows this session now
+  require('agent-ide.ui.jump').touch(s.id)
 end
 
 ---The chat buffers of `s` without a window: created when it has none (a review put into its
@@ -545,6 +551,16 @@ function M.cycle(s, offset)
   end
   local m = require('agent-ide.ui.drawer_model').neighbor(p.sessions or {}, s.id, offset, require('agent-ide.hidden').is)
   if not m then return notify('Agent-IDE: no other session in ' .. (p.name or '?')) end
+  M.open_row(m, p, from)
+end
+
+---Open the chat of drawer session `m` of project `p`, then give the focus back to window `from`
+---(default: the current one) and move the drawer's cursor to its row.
+---@param m table a session of the drawer's scan
+---@param p table Project
+---@param from? integer window
+function M.open_row(m, p, from)
+  from = from or api.nvim_get_current_win()
   local title = require('agent-ide.names').get(m.id) or m.title -- the drawer's scan has Claude's title
   M.open(session.open({ id = m.id, cwd = m.cwd or p.root or p.key, path = m.path, title = title }), p)
   if api.nvim_win_is_valid(from) then api.nvim_set_current_win(from) end -- open() focuses the prompt
