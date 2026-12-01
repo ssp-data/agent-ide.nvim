@@ -29,6 +29,8 @@ local HELP = {
   { 'queue', 'show or hide the queue panel: prompts sent, running and queued (x there takes one back)' },
   { 'next_session', 'next session of the project (drawer order, wraps; hidden ones skipped)' },
   { 'prev_session', 'previous session of the project' },
+  { 'next_active', 'next active session of any project (not parked; drawer order, wraps)' },
+  { 'prev_active', 'previous active session of any project' },
   { 'help', 'this help' },
   { 'history_prev', 'prompt: older prompt (also <Up>) on the first line' },
   { 'history_next', 'prompt: newer prompt (also <Down>) on the last line' },
@@ -90,6 +92,8 @@ function M.map(c, buf, is_transcript, act)
   map('n', keys.queue, function() require('agent-ide.ui.queue').toggle() end, 'queue panel')
   map('n', keys.next_session, function() require('agent-ide.ui.chat').cycle(c.s, 1) end, 'next session of the project')
   map('n', keys.prev_session, function() require('agent-ide.ui.chat').cycle(c.s, -1) end, 'previous session of the project')
+  map('n', keys.next_active, function() require('agent-ide.ui.jump').step_active(c.s, 1) end, 'next active session')
+  map('n', keys.prev_active, function() require('agent-ide.ui.jump').step_active(c.s, -1) end, 'previous active session')
   require('agent-ide.prompts.actions').map_chat(buf, is_transcript, keys)
   if is_transcript then
     map('n', keys.raw, function() require('agent-ide.ui.raw').open(c.s) end, 'raw view')

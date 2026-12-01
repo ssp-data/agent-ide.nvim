@@ -733,6 +733,52 @@ T[']s and [s in the chat cycle through the project\'s sessions; the drawer follo
   eq(drawer_row_id(), FIXTURE_ID)
 end
 
+T[']a and [a step through the active sessions of every project; <leader>a; goes back'] = function()
+  -- a second project with an active session, a parked one in the first project
+  local SECOND = '22222222-2222-4222-8222-222222222222'
+  local THIRD = '33333333-3333-4333-8333-333333333333'
+  local repo2 = tmp .. '/other'
+  vim.fn.mkdir(repo2, 'p')
+  vim.fn.system({ 'git', 'init', '-q', repo2 })
+  local dir2 = projects .. '/-other'
+  vim.fn.mkdir(dir2, 'p')
+  local lines = {}
+  for i, l in ipairs(vim.fn.readfile(projects .. '/-repo/' .. FIXTURE_ID .. '.jsonl')) do lines[i] = l:gsub(vim.pesc(repo), repo2) end
+  vim.fn.writefile(lines, dir2 .. '/' .. SECOND .. '.jsonl')
+  vim.fn.writefile(vim.fn.readfile(projects .. '/-repo/' .. FIXTURE_ID .. '.jsonl'), projects .. '/-repo/' .. THIRD .. '.jsonl')
+  start({}, nil)
+  open_fixture()
+  eq(current().id, FIXTURE_ID)
+  -- project scope on the first project: ]a still crosses into the other one
+  child.lua('require("agent-ide.ui.drawer").set_scope("project", require("agent-ide.ui.chat").project_of(require("agent-ide.ui.chat").current()))')
+  eq(child.lua_get('require("agent-ide.scope").get()'), 'project')
+  child.lua([[
+    local session = require('agent-ide.session')
+    session.get(...).state = 'idle'
+    session.open({ id = select(2, ...), cwd = select(3, ...) }).state = 'idle'
+  ]], { FIXTURE_ID, SECOND, repo2 })
+  child.lua('vim.api.nvim_set_current_win(require("agent-ide.ui.chat")._windows().transcript)')
+  child.type_keys(']a')
+  wait_for(function() return current().id == SECOND end, 'next active, in the other project')
+  eq(child.lua_get('vim.api.nvim_get_current_win() == require("agent-ide.ui.chat")._windows().transcript'), true)
+  child.type_keys(']a') -- the parked one is skipped: wraps back
+  wait_for(function() return current().id == FIXTURE_ID end, 'wrap around')
+  child.type_keys('[a')
+  wait_for(function() return current().id == SECOND end, 'previous active')
+  -- from a file in another tab: back to the session you were in last, the prompt focused
+  child.cmd('tabnew')
+  eq(current(), vim.NIL)
+  child.lua('require("agent-ide").recent()')
+  wait_for(function() return current() ~= vim.NIL and current().id == SECOND end, 'back to the last session')
+  eq(child.lua_get('vim.api.nvim_get_current_win() == require("agent-ide.ui.chat")._windows().prompt'), true)
+  -- from a chat: the one before; again: back (like tmux's last-session)
+  child.lua('require("agent-ide").recent()')
+  wait_for(function() return current().id == FIXTURE_ID end, 'the one before')
+  child.lua('require("agent-ide").recent()')
+  wait_for(function() return current().id == SECOND end, 'and back')
+  eq(child.lua_get('vim.fn.maparg("<leader>a;", "n") ~= ""'), true)
+end
+
 T['a send while the history loads waits for the load'] = function()
   start(turn('Early bird', 'Worm'))
   child.lua([[

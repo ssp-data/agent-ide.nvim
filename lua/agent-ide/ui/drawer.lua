@@ -502,6 +502,16 @@ end
 function actions.next_session() cycle(1) end
 function actions.prev_session() cycle(-1) end
 
+-- `]a` / `[a`: the next / previous active session of any project (ui/jump.lua), from the session
+-- row under the cursor, else from the chat shown; the drawer keeps the focus.
+local function step_active(offset)
+  local node = current_node()
+  local s = node and node.type == 'session' and node.session or require('agent-ide.ui.chat').current()
+  require('agent-ide.ui.jump').step_active(s, offset)
+end
+function actions.next_active() step_active(1) end
+function actions.prev_active() step_active(-1) end
+
 -- `X`: close the Claude running the session in a tmux pane (ui/tmux_close.lua). Other rows: nothing.
 function actions.close_tmux()
   local node = current_node()
@@ -557,6 +567,8 @@ local ACTIONS = {
   { 'legend', 'show or hide the legend of the state marks' },
   { 'next_session', 'open the next session of the project (from the row, else the chat shown)' },
   { 'prev_session', 'open the previous session of the project' },
+  { 'next_active', 'open the next active session of any project (not parked; from the row, else the chat shown)' },
+  { 'prev_active', 'open the previous active session of any project' },
   { 'close_tmux', 'close the Claude running it in a tmux pane (Ctrl-C twice there; asks first)' },
   { 'folder', 'show the folder of the row: its project\'s git root or folder, the session\'s folder' },
   { 'add_folder', 'pick a folder (zoxide) and start a new session in it' },
