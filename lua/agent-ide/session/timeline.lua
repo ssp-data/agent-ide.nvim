@@ -137,6 +137,8 @@ function M.build(events, opts)
       local line = first_line(ev.text)
       if line then outcome = { kind = 'outcome', event = i, label = line } end
     end
+    -- the prompt's last moment: how long its turn took
+    if entry and t and (not entry.ended or t > entry.ended) then entry.ended = t end
   end
   close()
 

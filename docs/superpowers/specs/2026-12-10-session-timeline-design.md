@@ -158,3 +158,11 @@ All of them go through `util/keys.lua` (a key, a list, or `false`) under the pan
 - How the running turn's rows are placed (in the timeline's last entry or under `◐`).
 - Recognising `git commit` in compound commands (`git add … && git commit -m …`). Parsing the result line is what counts.
 - Docs: CHANGELOG (Added; plus "the search index rebuilds once"), README (queue panel section, keys table, `prefs.json` in the privacy list), AGENTS.md layout table (new files).
+
+## Revisions after the first try (owner's feedback)
+
+- The panel opens with every chat (`queue.open = true`) where the transcript keeps 80 columns beside it; closed with `Q` or `q` it stays closed until `Q` again in this Neovim.
+- The newest 5 prompts are open by default (`queue.open_prompts`), not only the latest.
+- `<CR>` and `gd` on a file or doc open the file (`gd` is Vim's go-to-definition); `<leader>gd` opens the full diff on the file or the commit, as in the chat. No winbar hints: too much noise.
+- Each prompt row ends with its turn's duration (`· 3m`), dropped first when the row is too narrow.
+- `]]` / `[[` step prompts; `p` previews the row's place in the transcript, the cursor staying in the panel.

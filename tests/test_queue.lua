@@ -59,8 +59,11 @@ T['layout: header with the count, sent prompts dim, the running one, queued ones
   s.state = 'waiting'
   eq(queue.layout(s, 30, { busy = 'B', waiting = 'W' }).lines[2], 'W second prompt that is rath…')
   s.state, s.queue = 'idle', {}
-  eq(queue.layout(s, 30, {}).lines, { 'Queue · 0 waiting', RULE, '▾ Timeline · 2 prompts', '✓ first prompt',
+  -- the newest prompts open (5 by default), older ones folded
+  eq(queue.layout(s, 30, {}).lines, { 'Queue · 0 waiting', RULE, '▾ Timeline · 2 prompts', '✓ first prompt', '  → a',
     '✓ second prompt that is rath…', '  → b' })
+  eq(queue.layout(s, 30, {}, nil, { folds = { open = true, prompts = {}, newest = 1 } }).lines,
+    { 'Queue · 0 waiting', RULE, '▾ Timeline · 2 prompts', '✓ first prompt', '✓ second prompt that is rath…', '  → b' })
   local many = { state = 'idle', turn_start = 1, queue = {}, events = {} }
   for i = 1, 8 do many.events[i] = { kind = 'prompt', text = 'p' .. i } end
   local lines = queue.layout(many, 30, {}).lines
@@ -92,29 +95,29 @@ end
 
 T['timeline: times, the day row, counts on prompt rows, the latest open, summary line'] = function()
   local s, today, yesterday = timed_session()
-  local l = queue.layout(s, 36, {}, nil, { clock = today + 3600 })
+  local l = queue.layout(s, 36, {}, nil, { clock = today + 3600, folds = { open = true, prompts = {}, newest = 1 } })
   local day = os.date('%a ', yesterday) .. tonumber(os.date('%d', yesterday)) .. os.date(' %b', yesterday)
   local today_label = os.date('%a ', today) .. tonumber(os.date('%d', today)) .. os.date(' %b', today)
   eq(vim.list_slice(l.lines, 3), {
     '▾ Timeline ' .. os.date('%H:%M', yesterday) .. '–' .. os.date('%H:%M', today + 1860) .. ' · 3 prompts',
     '✎1 +2 −1 · ●1 · ✗1',
     day,
-    os.date('%H:%M', yesterday) .. ' ✓ old question',
+    os.date('%H:%M', yesterday) .. ' ✓ old question  1m',
     today_label,
     os.date('%H:%M', today) .. ' ✓ fix the flicker  ✎1 ✗1',
-    os.date('%H:%M', today + 1800) .. ' ✓ commit it  ●1',
+    os.date('%H:%M', today + 1800) .. ' ✓ commit it  ●1 · 1m',
     '        ● a1b2c3d x',
     '        → Committed.',
   })
   for _, w in ipairs(l.lines) do eq(vim.fn.strdisplaywidth(w) <= 35, true) end
   -- za state: the middle prompt open, the latest closed by hand
-  local folds = { open = true, prompts = { [3] = true, [8] = false } }
+  local folds = { open = true, prompts = { [3] = true, [8] = false }, newest = 1 }
   l = queue.layout(s, 36, {}, nil, { clock = today + 3600, folds = folds })
   eq(vim.list_slice(l.lines, 8, 11), {
     os.date('%H:%M', today) .. ' ✓ fix the flicker  ✎1 ✗1',
     '        ✎ ui/drawer.lua  +2 −1',
     '        ✗ make test',
-    os.date('%H:%M', today + 1800) .. ' ✓ commit it  ●1',
+    os.date('%H:%M', today + 1800) .. ' ✓ commit it  ●1 · 1m',
   })
   eq(l.rows[9].kind, 'tl')
   eq(l.rows[9].row.path, '/w/p/ui/drawer.lua')
@@ -151,7 +154,8 @@ local function say(t)
 end
 local function result(t) return { emit = { type = 'result', subtype = 'success', is_error = false, result = t } } end
 
-local function start(steps)
+-- the panel opens with Q in these cases (queue.open = false) unless `open` is true
+local function start(steps, open)
   local cmd
   cmd, log = fake.cmd(steps or {})
   child.restart({ '-u', 'tests/minimal_init.lua' })
@@ -165,6 +169,7 @@ local function start(steps)
   ]], { log, {
     projects_dir = projects, helper = { enabled = false },
     live = { interval_ms = 50, cmd = { 'echo', '[]' } }, icons_style = 'plain', icons = ICONS, claude = { cmd = cmd },
+    queue = { open = open == true },
   } })
 end
 
@@ -295,7 +300,7 @@ T['Q opens the panel left of the transcript; it shows the running and queued pro
   child.lua('vim.api.nvim_set_current_win(...)', { panel().win })
   child.lua('_G.rows = nil; require("agent-ide.ui.help").open = function(_, rows) _G.rows = rows end')
   child.type_keys('g?')
-  eq(vim.tbl_map(function(r) return r.key end, child.lua_get('_G.rows')), { '<CR>', 'x', 'e', 'dd', 'J / K', 'za', 'zo', 'zc', 'zR', 'zM', 'gd', 'gx', 'q', 'Q / <leader>aQ' })
+  eq(vim.tbl_map(function(r) return r.key end, child.lua_get('_G.rows')), { '<CR>', 'x', 'e', 'dd', 'J / K', 'za', 'zo', 'zc', 'zR', 'zM', ']]', '[[', 'gd', '<leader>gd', 'gx', 'p', 'q', 'Q / <leader>aQ' })
   child.type_keys('q')
   eq(panel().win, nil)
 end
@@ -376,6 +381,24 @@ T['queued prompts: e edits one in a buffer and :w puts it back; dd deletes; J an
   eq(child.lua_get('_G.notes[#_G.notes]'):find('no longer queued', 1, true) ~= nil, true)
 end
 
+T['queue.open: the panel opens with a chat where there is room, never taking the focus; closed with Q it stays closed'] = function()
+  -- a narrow chat: no room beside the transcript, the panel waits for Q
+  start({}, true)
+  open_new()
+  eq(panel().win, nil)
+  start({}, true)
+  child.lua('vim.o.columns = 220; vim.o.lines = 50')
+  open_new()
+  wait_for(function() return panel().win ~= nil end, 'panel opens with the chat')
+  eq(child.lua_get('vim.api.nvim_get_current_win() == require("agent-ide.ui.chat")._windows().prompt'), true)
+  child.type_keys('<Esc>', 'Q')
+  eq(panel().win, nil)
+  child.lua('require("agent-ide.ui.chat").open(require("agent-ide.ui.chat").current(), { key = "r", name = "repo", sessions = {} })')
+  eq(panel().win, nil)
+  child.type_keys('Q')
+  eq(panel().win ~= nil, true)
+end
+
 T['timeline keys: za folds the section (remembered) and a prompt; gd opens a file; gx a page'] = function()
   start({})
   child.lua('vim.o.columns = 220; vim.o.lines = 50')
@@ -417,6 +440,25 @@ T['timeline keys: za folds the section (remembered) and a prompt; gd opens a fil
   eq(child.lua_get('vim.api.nvim_buf_get_name(0)'), repo .. '/notes.txt')
   eq(child.lua_get('vim.api.nvim_win_get_cursor(0)[1]'), 2)
   eq(child.lua_get('vim.bo.buftype'), '')
+  -- <CR> on the file does the same; the editor window is reused
+  child.lua('vim.cmd("enew")')
+  at('✎ notes.txt')
+  child.type_keys('<CR>')
+  eq(child.lua_get('vim.api.nvim_buf_get_name(0)'), repo .. '/notes.txt')
+  -- ]] and [[ step the prompts
+  child.lua('vim.api.nvim_set_current_win(...); vim.api.nvim_win_set_cursor(0, { 1, 0 })', { panel().win })
+  child.type_keys(']]')
+  eq(child.lua_get('vim.api.nvim_get_current_line()'):match('✓ older') ~= nil, true)
+  child.type_keys(']]')
+  eq(child.lua_get('vim.api.nvim_get_current_line()'):match('✓ tidy notes') ~= nil, true)
+  child.type_keys('[[')
+  eq(child.lua_get('vim.api.nvim_get_current_line()'):match('✓ older') ~= nil, true)
+  -- p: the transcript shows the call, the cursor stays in the panel
+  at('✎ notes.txt')
+  child.type_keys('p')
+  eq(child.lua_get('vim.api.nvim_get_current_win()'), panel().win)
+  local tline = child.lua_get('(function() local w = require("agent-ide.ui.chat")._windows().transcript; return vim.api.nvim_buf_get_lines(vim.api.nvim_win_get_buf(w), vim.api.nvim_win_get_cursor(w)[1] - 1, vim.api.nvim_win_get_cursor(w)[1], false)[1] end)()')
+  eq(tline:find('Edit', 1, true) ~= nil, true)
   -- za on a row under the prompt closes the prompt, the cursor on it
   at('✎ notes.txt')
   child.type_keys('za')

@@ -16,6 +16,15 @@ local function day_label(ts) return os.date('%a ', ts) .. tonumber(os.date('%d',
 
 local function plural(n, one, many) return ('%d %s'):format(n, n == 1 and one or many) end
 
+---How long a turn took, short: `40s`, `3m`, `1h05`.
+---@param secs integer
+---@return string
+function M.duration(secs)
+  if secs < 60 then return secs .. 's' end
+  if secs < 3600 then return math.floor(secs / 60) .. 'm' end
+  return ('%dh%02d'):format(math.floor(secs / 3600), math.floor(secs % 3600 / 60))
+end
+
 ---The counts after a prompt's text: `✎2 ▤1 ●1 ✗1 ⌕1` (zeros left out; docs and the plan together).
 ---@param c table entry counts
 ---@return string
@@ -77,8 +86,9 @@ function M.append(add, tl, width, opts)
   end
   if #entries == 0 then return end
   local folds = opts.folds
-  local open_rule = require('agent-ide.ui.queue_keys').is_open
-  local function is_open(e) return open_rule(folds, tl, opts.running, e.event) end
+  local qk = require('agent-ide.ui.queue_keys')
+  local newest = qk.newest(folds, tl, opts.running)
+  local function is_open(e) return qk.is_open(folds, tl, opts.running, e.event, newest) end
 
   add(('─'):rep(math.max(4, width - 1)), 'AgentIdeAge')
   local n = plural(#entries, 'prompt', 'prompts')
@@ -125,13 +135,24 @@ function M.append(add, tl, width, opts)
     local time = timed and ((e.ts and hhmm(e.ts) or '     ') .. ' ') or ''
     local head = time .. '✓ '
     local counts = M.counts(e.counts)
-    counts = counts ~= '' and ('  ' .. counts) or ''
+    local dur = (e.ts and e.ended and e.ended > e.ts) and M.duration(e.ended - e.ts) or nil
+    local tail = counts
+    if dur then tail = counts ~= '' and (counts .. ' · ' .. dur) or dur end
+    tail = tail ~= '' and ('  ' .. tail) or ''
+    -- the duration is the first to go when the prompt's text would get too short
+    if dur and width - 1 - dw(head) - dw(tail) < 8 then tail = counts ~= '' and ('  ' .. counts) or '' end
+    counts = tail
     local textline = tostring(e.text):match('^%s*([^\r\n]*)')
     local label = truncate(textline ~= '' and textline or '(empty)', math.max(4, width - 1 - dw(head) - dw(counts)))
     local spans = { { 0, #head, 'AgentIdeAge' } }
     if counts ~= '' then
       local at = #head + #label
-      spans[#spans + 1] = { at, at + #counts, e.counts.failed > 0 and 'AgentIdeFailed' or 'AgentIdeAge' }
+      spans[#spans + 1] = { at, at + #counts, 'AgentIdeAge' }
+      local x = counts:find('✗%d+')
+      if x then
+        local _, xe = counts:find('✗%d+')
+        spans[#spans + 1] = { at + x - 1, at + xe, 'AgentIdeFailed' }
+      end
     end
     add(head .. label .. counts, nil, { kind = 'sent', event = e.event }, spans)
     if is_open(e) then M.rows(add, e, indent, width) end

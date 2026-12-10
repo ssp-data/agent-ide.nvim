@@ -11,6 +11,8 @@ local api = vim.api
 local M = {}
 
 M.WIDTH = 36
+-- the transcript's width left beside a panel that opens by itself (`queue.open`)
+M.MIN_TRANSCRIPT = 80
 
 local ns = api.nvim_create_namespace('agent-ide.queue')
 local Q = { win = nil, buf = nil, s = nil, rows = {}, folds = {} }
@@ -106,6 +108,8 @@ local function folds()
     Q.folds[id] = f
   end
   f.open = require('agent-ide.prefs').get('timeline') ~= false
+  local n = (require('agent-ide.config').get().queue or {}).open_prompts
+  f.newest = type(n) == 'number' and n or 5
   return f
 end
 
@@ -132,15 +136,27 @@ local function row_at_cursor()
   return Q.rows[api.nvim_win_get_cursor(Q.win)[1]]
 end
 
--- The transcript cursor on event `event` of the panel's session.
-local function jump(event)
+-- The transcript cursor on event `event` of the panel's session; with `stay` (preview) the
+-- transcript only shows it, the cursor stays in the panel.
+local function jump(event, stay)
   local s = Q.s
-  local line = s and require('agent-ide.transcript.locate').line(s.events, event)
+  local line = s and event and require('agent-ide.transcript.locate').line(s.events, event)
   local twin = chat()._windows().transcript
   if not line or not valid_win(twin) then return end
-  api.nvim_set_current_win(twin)
-  pcall(api.nvim_win_set_cursor, twin, { math.min(line, api.nvim_buf_line_count(api.nvim_win_get_buf(twin))), 0 })
-  vim.cmd('normal! zv')
+  api.nvim_win_call(twin, function()
+    pcall(api.nvim_win_set_cursor, twin, { math.min(line, api.nvim_buf_line_count(api.nvim_win_get_buf(twin))), 0 })
+    vim.cmd('normal! zv')
+    if stay then vim.cmd('normal! zt') end
+  end)
+  if not stay then api.nvim_set_current_win(twin) end
+end
+
+-- ]] / [[: the cursor to the next or previous prompt.
+local function step_prompt(by)
+  if not (valid_win(Q.win) and Q.buf) then return end
+  local line = require('agent-ide.ui.queue_keys').step_prompt(Q.rows, api.nvim_win_get_cursor(Q.win)[1], by,
+    api.nvim_buf_line_count(Q.buf))
+  if line then api.nvim_win_set_cursor(Q.win, { line, 0 }) end
 end
 
 local function qkeys() return require('agent-ide.ui.queue_keys') end
@@ -296,6 +312,10 @@ local function ensure_buf(s)
   each('close_all', function() if Q.s then qkeys().fold_all(key_ctx(), false); render() end end, 'close every prompt')
   each('definition', function() if Q.s then qkeys().definition(key_ctx(), row_at_cursor()) end end, 'go to it')
   each('external', function() qkeys().external(row_at_cursor()) end, 'open with the system')
+  each('diff', function() if Q.s then qkeys().diff(key_ctx(), row_at_cursor()) end end, 'full diff on the file')
+  each('preview', function() if Q.s then jump(qkeys().event_of(Q.s, row_at_cursor()), true) end end, 'show it in the transcript')
+  each('next_prompt', function() step_prompt(1) end, 'next prompt')
+  each('prev_prompt', function() step_prompt(-1) end, 'previous prompt')
   map('q', function() M.close() end, 'close')
   for _, lhs in ipairs(require('agent-ide.util.keys').list(require('agent-ide.ui.chat_keys').keys().queue)) do
     map(lhs, function() M.close() end, 'close')
@@ -310,6 +330,7 @@ end
 function M.open(s)
   s = s or chat().current()
   if not s then return vim.notify('Agent-IDE: no chat open', vim.log.levels.INFO) end
+  Q.dismissed = false
   local twin = chat()._windows().transcript
   if not valid_win(twin) then return end
   local switched = Q.s ~= s
@@ -351,10 +372,12 @@ function M.open(s)
   end
 end
 
----Close the panel (the session stays known, so `Q` reopens it there).
+---Close the panel (the session stays known, so `Q` reopens it there). Closed by you, it no
+---longer opens with every chat (`queue.open`) until `Q` shows it again.
 function M.close()
   local w = Q.win
   Q.win = nil
+  Q.dismissed = true
   if valid_win(w) then pcall(api.nvim_win_close, w, true) end
 end
 
@@ -364,10 +387,19 @@ function M.toggle()
   M.open()
 end
 
----The chat moved to session `s`: an open panel follows it.
+---The chat moved to session `s`: an open panel follows it; with `queue.open` (and not closed
+---by you) a closed one opens.
 ---@param s table Session
 function M.follow(s)
-  if valid_win(Q.win) and Q.s ~= s then M.open(s) end
+  if valid_win(Q.win) then
+    if Q.s ~= s then M.open(s) end
+    return
+  end
+  local cfg = require('agent-ide.config').get().queue
+  if not (type(cfg) == 'table' and cfg.open and not Q.dismissed) then return end
+  -- only where the transcript keeps room to read beside it (`Q` opens it anywhere)
+  local twin = chat()._windows().transcript
+  if valid_win(twin) and api.nvim_win_get_width(twin) >= M.WIDTH + 1 + M.MIN_TRANSCRIPT then M.open(s) end
 end
 
 ---Test only.

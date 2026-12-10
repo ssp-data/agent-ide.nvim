@@ -1,26 +1,40 @@
 -- The queue panel's timeline keys (config `keys.queue`): `za`, `zo`, `zc` fold the Timeline
 -- section (on its header) or a prompt (on it or a row under it), `zR` / `zM` open or close every
--- prompt; `gd` goes to what a row stands for (a file in an editor window, a commit's full diff,
--- a call or a prompt in the transcript), `gx` opens a file or a page with the system's opener,
--- and `<CR>` on a timeline row does its main thing (a file: the full diff on that file).
+-- prompt, `]]` / `[[` step prompts; `<CR>` and `gd` go to what a row stands for (a file in an
+-- editor window, a commit's full diff, a call or a prompt in the transcript), `<leader>gd` opens
+-- the full diff on a file, `gx` a file or a page with the system's opener, and `p` shows the
+-- row's place in the transcript while the cursor stays in the panel.
 local api = vim.api
 
 local M = {}
 
 local function notify(msg) vim.notify('Agent-IDE: ' .. msg, vim.log.levels.INFO) end
 
----Whether prompt `event` shows its rows: your own choice, else open when it is the latest.
+---The prompts open by default: the `folds.newest` (default 5) newest sent ({ [event] = true }).
+---@param folds table
+---@param tl table timeline
+---@param running integer|nil
+---@return table<integer, boolean>
+function M.newest(folds, tl, running)
+  local set, left = {}, folds.newest or 5
+  for k = #tl.entries, 1, -1 do
+    if left <= 0 then break end
+    local e = tl.entries[k]
+    if e.event ~= running then set[e.event], left = true, left - 1 end
+  end
+  return set
+end
+
+---Whether prompt `event` shows its rows: your own choice, else open when it is one of the
+---newest (`M.newest`; pass `newest` when asking for many prompts).
 ---@param folds table
 ---@param tl table timeline
 ---@param running integer|nil
 ---@param event integer
-function M.is_open(folds, tl, running, event)
+---@param newest? table<integer, boolean>
+function M.is_open(folds, tl, running, event, newest)
   if folds.prompts[event] ~= nil then return folds.prompts[event] end
-  local latest
-  for _, e in ipairs(tl.entries) do
-    if e.event ~= running then latest = e.event end
-  end
-  return event == latest
+  return (newest or M.newest(folds, tl, running))[event] == true
 end
 
 -- The prompt a row belongs to (its event), nil for other rows.
@@ -128,8 +142,47 @@ function M.external(row)
   if target then vim.ui.open(target) end
 end
 
----`<CR>` on a timeline row (other rows keep the panel's own `<CR>`): a file's full diff, a
----doc opened, a commit's full diff, else the transcript. true when it was a timeline row.
+---`<leader>gd`: the full diff on a row's file (the branch against the work tree) or its commit.
+---@param ctx { s: table }
+function M.diff(ctx, row)
+  local r = row and row.kind == 'tl' and row.row
+  if not r then return end
+  if r.kind == 'file' or r.kind == 'doc' then return full_diff(ctx.s.cwd, { kind = 'branch' }, r.path) end
+  if r.kind == 'commit' then return full_diff(ctx.s.cwd, commit_scope(r)) end
+end
+
+---The event a row shows in the transcript (`p`): a prompt, a row's call, an agent's call.
+---@param s table Session
+---@return integer|nil
+function M.event_of(s, row)
+  if not row then return nil end
+  if row.kind == 'sent' or row.kind == 'running' then return row.event end
+  if row.kind == 'tl' then return row.row.event end
+  if row.kind == 'agent' then
+    for i, ev in ipairs(s.events) do
+      if ev.kind == 'tool_call' and ev.id == row.id then return i end
+    end
+  end
+end
+
+---`]]` / `[[`: the line of the next (`by` 1) or previous (-1) prompt after `line`, nil at the end.
+---@param rows table<integer, table> the panel's rows by line
+---@param line integer
+---@param by 1|-1
+---@param last integer the panel's line count
+---@return integer|nil
+function M.step_prompt(rows, line, by, last)
+  local l = line + by
+  while l >= 1 and l <= last do
+    local r = rows[l]
+    if r and (r.kind == 'sent' or r.kind == 'running') then return l end
+    l = l + by
+  end
+end
+
+---`<CR>` on a timeline row (other rows keep the panel's own `<CR>`): as `gd` (a file or doc
+---opens, a commit's full diff, else the transcript); on the header or `… earlier`: fold.
+---true when it was a timeline row.
 ---@param ctx { s: table, jump: fun(event: integer), twin: integer|nil, fold: fun(row: table) }
 function M.open(ctx, row)
   if not row then return false end
@@ -138,12 +191,7 @@ function M.open(ctx, row)
     return true
   end
   if row.kind ~= 'tl' then return false end
-  local r = row.row
-  if r.kind == 'file' then
-    full_diff(ctx.s.cwd, { kind = 'branch' }, r.path)
-  else
-    M.definition(ctx, row)
-  end
+  M.definition(ctx, row)
   return true
 end
 
@@ -153,8 +201,12 @@ M.HELP = {
   { 'fold_close', 'close the fold under the cursor' },
   { 'open_all', 'open every prompt of the timeline' },
   { 'close_all', 'close every prompt of the timeline' },
-  { 'definition', 'go to it: a file in an editor window, a commit\'s full diff, a call or a prompt in the transcript' },
+  { 'next_prompt', 'the next prompt' },
+  { 'prev_prompt', 'the previous prompt' },
+  { 'definition', 'go to it (as <CR>): a file in an editor window, a commit\'s full diff, a call or a prompt in the transcript' },
+  { 'diff', 'the full diff on the file (the branch against the work tree) or the commit' },
   { 'external', 'open a file or a page with the system\'s opener' },
+  { 'preview', 'show its place in the transcript, the cursor stays in the panel' },
 }
 
 return M
