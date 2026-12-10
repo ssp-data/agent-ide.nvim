@@ -10,6 +10,13 @@ All notable changes to Agent-IDE.nvim are listed here. The format follows [Keep 
 - `A` in the drawer starts a new session in a folder Claude has never run in: it offers your zoxide folders in `vim.ui.select` (fuzzy with a picker such as snacks or fzf-lua) and shows the folder's project at once; a symlinked folder joins the project of the folder it points to, where Claude files the session (`keys.drawer.add_folder`). `drawer.folders` sets the command that lists the folders; `false`, or no zoxide, asks for a path.
 - `]a` / `[a` in the drawer and the chat open the next or previous active session (anything not parked: working, waiting, idle, done, failed) of any project, in the drawer's order, also in project scope (`keys.chat.next_active`, `keys.drawer.next_active`). `]s` / `[s` still stay within the project.
 - `<leader>a;` goes back to the session you were in last, from anywhere in Neovim (a file, another tab); from a chat it goes to the one before, so pressing it again jumps between the two, like tmux's last-session (`keys.recent`).
+- **Timeline** in the queue panel (`Q`): every prompt you sent, with its time and what it produced: the files it changed (`✎`, lines added and removed), the Markdown files and the plan it wrote (`▤`), its commits (`●`), the commands that failed (`✗`), the pages it looked up (`⌕`) and the first line of its last answer (`→`), with a line that counts it all for the session. Each prompt row shows how long its turn took. The 5 newest prompts are open (`queue.open_prompts`); `za` folds a prompt or, on the `Timeline` header, the whole section (remembered in `prefs.json`), `zR` / `zM` all prompts, `]]` / `[[` step prompts. `<CR>` or `gd` on a row goes to it (a file in an editor window at the changed line, a commit's full diff, a call in the transcript), `<leader>gd` opens the branch's full diff on a file, `gx` opens a file or a page with the system's opener, `p` shows the row's place in the transcript while the cursor stays in the panel. Keys under `keys.queue`. The prompt Claude works on shows what it produced so far below it.
+
+### Changed
+
+- The queue panel lists the prompts sent in the timeline, below the running and queued ones, instead of above them.
+- The queue panel opens with every chat where the transcript keeps at least 80 columns beside it (`queue.open`; closed with `Q`, it stays closed until `Q` again).
+- Events keep the time of their transcript record; the helper's rules version is 4, so after updating, the helper's search index is rebuilt once (`make helper` after pulling).
 
 ## [0.3.0] - 2026-11-15
 

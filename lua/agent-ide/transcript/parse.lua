@@ -6,7 +6,33 @@ local M = {}
 -- activity and session metadata) on the Lua side, events.rs and scan.rs in the Rust helper.
 -- A rule change on EITHER side requires bumping this AND `RULES_VERSION` in
 -- helper/src/events.rs; a helper reporting another number is out of date and not used.
-M.RULES_VERSION = 3
+M.RULES_VERSION = 4
+
+-- Days since 1970-01-01 of a proleptic Gregorian date (month 1..12).
+local function days_from_civil(y, m, d)
+  if m <= 2 then y = y - 1 end
+  local era = math.floor(y / 400)
+  local yoe = y - era * 400
+  local doy = math.floor((153 * (m > 2 and m - 3 or m + 9) + 2) / 5) + d - 1
+  local doe = yoe * 365 + math.floor(yoe / 4) - math.floor(yoe / 100) + doy
+  return era * 146097 + doe - 719468
+end
+
+---UNIX seconds of `YYYY-MM-DDTHH:MM:SS[.fff]Z` (UTC); anything else, and dates before 1970,
+---give nil. The same rule as `parse_timestamp` in helper/src/scan.rs.
+---@param ts any
+---@return integer|nil
+function M.parse_timestamp(ts)
+  if type(ts) ~= 'string' then return nil end
+  local y, mo, d, h, mi, sec, frac = ts:match('^(%d%d%d%d)-(%d%d)-(%d%d)T(%d%d):(%d%d):(%d%d)(.-)Z$')
+  if not y or (frac ~= '' and not frac:match('^%.%d+$')) then return nil end
+  y, mo, d, h, mi, sec = tonumber(y), tonumber(mo), tonumber(d), tonumber(h), tonumber(mi), tonumber(sec)
+  local leap = (y % 4 == 0 and y % 100 ~= 0) or y % 400 == 0
+  local dim = { 31, leap and 29 or 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31 }
+  if mo < 1 or mo > 12 or d < 1 or d > dim[mo] or h > 23 or mi > 59 or sec > 59 then return nil end
+  local t = days_from_civil(y, mo, d) * 86400 + h * 3600 + mi * 60 + sec
+  if t >= 0 then return t end
+end
 
 -- JSON null is nil in objects (the key is absent) and vim.NIL in arrays, so arrays keep
 -- their length and a null element is seen, not skipped. The helper client decodes the
@@ -325,6 +351,11 @@ function M.parse_record(line)
     events = { { kind = 'unknown', label = rtype, raw = line } }
   end
 
+  -- when it happened: the record's own time (the raw view keeps the text)
+  local ts = M.parse_timestamp(rec.timestamp)
+  if ts then
+    for _, ev in ipairs(events) do ev.ts = ts end
+  end
   if rec.isSidechain == true then
     for _, ev in ipairs(events) do ev.sidechain = true end
   end

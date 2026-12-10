@@ -429,8 +429,11 @@ function M.open(s, project)
   windows.tcd(twin, c.project)
   load(c, fresh)
   update_visible()
+  -- an open queue panel shows this session now; with `queue.open` a closed one opens
+  local qcfg = require('agent-ide.config').get().queue
   local queue = package.loaded['agent-ide.ui.queue']
-  if queue then queue.follow(s) end -- an open queue panel shows this session now
+    or (type(qcfg) == 'table' and qcfg.open and require('agent-ide.ui.queue'))
+  if queue then queue.follow(s) end
   require('agent-ide.ui.jump').touch(s.id)
 end
 

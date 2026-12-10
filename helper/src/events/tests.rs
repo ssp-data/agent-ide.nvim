@@ -1,6 +1,23 @@
 use super::*;
 use serde_json::{json, Value};
 
+#[test]
+fn events_carry_the_record_timestamp_as_ts() {
+    let ts = r#""timestamp":"2026-01-02T03:04:05.678Z""#;
+    assert_eq!(one(&format!(r#"{{"type":"user",{ts},"message":{{"content":"x"}}}}"#)), vec![json!({"kind":"prompt","text":"x","ts":1767323045})]);
+    assert_eq!(
+        one(&format!(r#"{{"type":"assistant",{ts},"message":{{"content":[{{"type":"text","text":"a"}},{{"type":"text","text":"b"}}]}}}}"#)),
+        vec![json!({"kind":"text","text":"a","ts":1767323045}), json!({"kind":"text","text":"b","ts":1767323045})]
+    );
+    assert_eq!(
+        one(&format!(r#"{{"type":"system","subtype":"s",{ts},"content":"c"}}"#)),
+        vec![json!({"kind":"meta","label":"system: s","text":"c","ts":1767323045})]
+    );
+    assert_eq!(one(r#"{"type":"user","timestamp":"2026-01-02 03:04:05","message":{"content":"x"}}"#), vec![json!({"kind":"prompt","text":"x"})]);
+    assert_eq!(one(r#"{"type":"user","timestamp":5,"message":{"content":"x"}}"#), vec![json!({"kind":"prompt","text":"x"})]);
+    assert!(one(&format!(r#"{{"type":"mode",{ts}}}"#)).is_empty());
+}
+
 fn one(line: &str) -> Vec<Value> {
     parse_line(line.as_bytes())
 }

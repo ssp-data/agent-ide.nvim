@@ -87,7 +87,7 @@ T['section: a session not run here shows its last turn agents as finished, no tu
   local s = { state = 'parked', turn_start = 1, queue = {}, events = {
     { kind = 'prompt', text = 'go' }, agent_call('a', 'look', 'Explore') } }
   local lines = queue.layout(s, 36, {}, { now = 0 }).lines
-  eq(vim.list_slice(lines, 5), { 'Session', '', 'Agents · 0 running · 1 done', '✓ Explore  look' })
+  eq(vim.list_slice(lines, 7), { 'Session', '', 'Agents · 0 running · 1 done', '✓ Explore  look' })
 end
 
 T['duration'] = function()
@@ -165,7 +165,7 @@ T['section: cache warning, thinking, tokens, last turn per model, todos and shel
     { model = 'claude-opus-5-5', tokens = 100, cost = 0.1 } } })
   s.state = 'idle'
   lines = queue.layout(s, 36, { busy = 'B' }, { now = 99000, large = false }).lines
-  eq(vim.list_slice(lines, 7, 11), { '  turn 1m10s · 1 request', '  read 0 · new 400k · out 40k',
+  eq(vim.list_slice(lines, 9, 13), { '  turn 1m10s · 1 request', '  read 0 · new 400k · out 40k',
     '  ≈ $3.10 at API prices', '  fable-5-1  90% · 900', '  opus-5-5  10% · 100' })
 end
 

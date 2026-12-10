@@ -67,6 +67,10 @@ local function exercise(keys)
       require('agent-ide.ui.chat').open(_G.s, { key = repo, name = 'repo', root = repo, sessions = {} })
       _G.tbuf, _G.pbuf = require('agent-ide.ui.chat').buffers(_G.s)
     end)
+    try('queue', function()
+      require('agent-ide.ui.queue').open(_G.s)
+      _G.ubuf = require('agent-ide.ui.queue')._state().buf
+    end)
     try('raw', function()
       vim.api.nvim_set_current_win(require('agent-ide.ui.chat')._windows().transcript)
       require('agent-ide.ui.raw').open(_G.s)
@@ -124,6 +128,7 @@ local function places(path)
   if group == 'full_diff' then return { { '_G.fbuf', 'n' } } end
   if group == 'review' then return { { '_G.ebuf', 'n' } } end
   if group == 'drawer' then return { { '_G.dbuf', 'n' } } end
+  if group == 'queue' then return { { '_G.ubuf', 'n' } } end
   if group == 'prompts' then return {} end -- drawer row keys: checked through prompt_sections.keys()
   local t, p = { '_G.tbuf', 'n' }, { '_G.pbuf', 'n' }
   local only = {

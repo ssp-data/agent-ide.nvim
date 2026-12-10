@@ -14,7 +14,7 @@ pub type Event = Value;
 /// activity and session metadata) here, `transcript/parse.lua` and `index/lua_scan.lua` in
 /// the plugin. A rule change on EITHER side requires bumping this AND `M.RULES_VERSION` in
 /// `lua/agent-ide/transcript/parse.lua`; the plugin does not use a helper whose number differs.
-pub const RULES_VERSION: u64 = 3;
+pub const RULES_VERSION: u64 = 4;
 
 const BOOKKEEPING: &[&str] = &[
     "last-prompt",
@@ -475,6 +475,14 @@ pub fn parse_record(line: &[u8]) -> (Vec<Event>, bool) {
     } else {
         vec![unknown(rtype.into(), fixed.clone().into_owned())]
     };
+    // when it happened: the record's own time (the raw view keeps the text)
+    if let Some(ts) = field(&rec, "timestamp").and_then(Value::as_str).and_then(crate::scan::parse_timestamp) {
+        for ev in &mut events {
+            if let Value::Object(m) = ev {
+                m.insert("ts".into(), ts.into());
+            }
+        }
+    }
     if is_true(field(&rec, "isSidechain")) {
         for ev in &mut events {
             if let Value::Object(m) = ev {

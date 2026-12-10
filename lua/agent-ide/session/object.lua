@@ -39,7 +39,15 @@ end
 
 function Session:_append(ev)
   self.events[#self.events + 1] = ev
+  self.arrival[ev] = os.time() -- beside the event, which stays what Claude sent
   self:_emit('events')
+end
+
+---When event `ev` happened: the transcript record's time (`ts`), else when it arrived here.
+---@param ev table
+---@return integer|nil
+function Session:time_of(ev)
+  return ev.ts or self.arrival[ev]
 end
 
 function Session:_raw(dir, line)
@@ -375,6 +383,7 @@ function M.new(opts, id)
     events = {}, streaming = '', turn_start = 1, pending_permissions = {}, queue = {}, raw = {}, raw_dropped = 0,
     unread = false, owned = false, visible = false,
     activity = require('agent-ide.session.activity').new(), -- the turn's requests and subagents
+    arrival = setmetatable({}, { __mode = 'k' }), -- event -> when it arrived (live events have no ts)
     -- internal
     requests = {}, deferred = {}, park_cbs = {}, sent_before = false,
   }, Session)

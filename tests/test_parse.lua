@@ -12,6 +12,17 @@ T['edge-case fixture matches golden events'] = function()
   local golden = vim.json.decode(slurp('tests/fixtures/golden/edge-cases.events.json'), parse.DECODE_OPTS)
   eq(parse.parse_text(slurp('tests/fixtures/edge/edge-cases.jsonl')), golden)
 end
+T['events carry the record timestamp as ts (UNIX seconds); none without a valid one'] = function()
+  local TS = '"timestamp":"2026-01-02T03:04:05.678Z"'
+  eq(parse.parse_line('{"type":"user",' .. TS .. ',"message":{"content":"x"}}'), { { kind = 'prompt', text = 'x', ts = 1767323045 } })
+  eq(parse.parse_line('{"type":"assistant",' .. TS .. ',"message":{"content":[{"type":"text","text":"a"},{"type":"text","text":"b"}]}}'),
+    { { kind = 'text', text = 'a', ts = 1767323045 }, { kind = 'text', text = 'b', ts = 1767323045 } })
+  eq(parse.parse_line('{"type":"system","subtype":"s",' .. TS .. ',"content":"c"}'), { { kind = 'meta', label = 'system: s', text = 'c', ts = 1767323045 } })
+  eq(parse.parse_line('{"type":"user","timestamp":"2026-01-02 03:04:05","message":{"content":"x"}}'), { { kind = 'prompt', text = 'x' } })
+  eq(parse.parse_line('{"type":"user","timestamp":5,"message":{"content":"x"}}'), { { kind = 'prompt', text = 'x' } })
+  eq(parse.parse_line('{"type":"mode",' .. TS .. '}'), {})
+  eq(parse.parse_timestamp('2026-01-02T03:04:05Z'), 1767323045)
+end
 T['image blocks become meta events without the data; size from the base64 length'] = function()
   local function img(source)
     local b = { type = 'image' }
