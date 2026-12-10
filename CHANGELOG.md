@@ -4,6 +4,8 @@ All notable changes to Agent-IDE.nvim are listed here. The format follows [Keep 
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-10
+
 ### Added
 
 - `K` in the drawer shows which folder a row stands for, in a float at the cursor (`K` again: into it, to yank a path): its project's git root (or folder without git), and a session's own folder when it is a sub-folder or worktree (`keys.drawer.folder`).
