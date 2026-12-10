@@ -17,7 +17,7 @@ A Neovim plugin that manages Claude Code sessions from inside Neovim: a drawer w
 |---|---|
 | `plugin/agent-ide.lua` | user commands |
 | `lua/agent-ide/init.lua`, `config.lua` | setup, defaults, global keys |
-| `lua/agent-ide/prefs.lua` | `prefs.json`: the model last used (what a new session starts with), the legend toggle |
+| `lua/agent-ide/prefs.lua` | `prefs.json`: the model last used (what a new session starts with), the legend toggle, the queue panel's Timeline open or closed |
 | `lua/agent-ide/sound.lua` | the chime when a session needs you (`chime.wav` in the cache folder, a system player) |
 | `lua/agent-ide/claude/` | starting Claude Code (directly or through a keeper), stream parsing, version guard |
 | `lua/agent-ide/keeper/` | the keeper (`main.lua`, run by `nvim -l`, owns a Claude's pipes and outlives Neovim), its client, discovery; `session/attach.lua` reattaches a Session |
@@ -33,7 +33,8 @@ A Neovim plugin that manages Claude Code sessions from inside Neovim: a drawer w
 | `lua/agent-ide/ui/review_marks.lua`, `review_edit.lua`, `review_send.lua` | comments in the full diff: anchors on the render and the virtual lines under a line (walks the commented files only); the comment window (`c`, `<CR>` save, `<C-CR>` send now); which session (asked at the first comment), the done step (`gs`, the drawer's `review (n)` row, `:AgentsReview`: into the prompt above the draft, replacing it, or to the clipboard) and the direct send through `chat.send_text` |
 | `lua/agent-ide/ui/drafts.lua` | the prompt buffer's text kept in `drafts/<session id>.md`, brought back when the prompt opens |
 | `lua/agent-ide/ui/prompt_label.lua` | the prompt window's winbar (`↑ title · model`); which session a prompt window should follow |
-| `lua/agent-ide/ui/queue.lua`, `queue_edit.lua`, `queue_activity.lua` | the queue panel (`Q`): prompts sent, running and queued, left of the transcript; `e`, `dd`, `J`, `K` on queued ones; below them the session's size and its turn's requests and subagents |
+| `lua/agent-ide/ui/queue.lua`, `queue_edit.lua`, `queue_timeline.lua`, `queue_keys.lua`, `queue_activity.lua` | the queue panel (`Q`): the running and queued prompts, left of the transcript; `e`, `dd`, `J`, `K` on queued ones; the timeline of prompts sent and what each produced (pure rendering), its folds (`za`, the section's state in `prefs.json`) and jumps (`gd`, `gx`, `<CR>`); below them the session's size and its turn's requests and subagents |
+| `lua/agent-ide/session/timeline.lua` | per prompt sent, what it produced, from the events (pure): files changed, Markdown written and the plan, commits, failed commands, web, the last answer's first line; cached per session on its events |
 | `lua/agent-ide/session/activity.lua` | what a turn does, from the stream's `call`, `task`, `thinking` and `result` actions and the Agent and TodoWrite calls (pure): requests and tokens, a cache written again, subagents, background shells, todos, the last turn per model |
 | `lua/agent-ide/ui/drawer_legend.lua`, `drawer_session_keys.lua`, `drawer_folder.lua` | the drawer's legend of state marks (`gL`, remembered in `prefs.json`); the chat's keys on a session row; a row's folder (`K`) and a new session in a picked folder (`A`, zoxide by default) |
 | `lua/agent-ide/ui/graph.lua`, `graph_render.lua`, `graph_keys.lua`, `graph_context.lua` | commit graph: window, pure lane layout, keys, which repository |
@@ -112,7 +113,8 @@ With every user-visible change, in the same commit or pull request:
 Small, known:
 
 - `lua/agent-ide/prompts/store.lua` checks `fs_write` only for non-nil (short writes); `util/jsonfile.lua` has a safe writer to reuse.
-- `lua/agent-ide/trash.lua` (about 450 lines), `ui/prompt.lua` (about 700) and `ui/fulldiff.lua` (about 550) are over the size the conventions ask for.
+- `lua/agent-ide/trash.lua` (about 450 lines), `ui/prompt.lua` (about 700), `ui/fulldiff.lua` (about 550) and `ui/queue.lua` (about 380) are over the size the conventions ask for.
+- Timeline: `gd` on a commit opens its full diff; putting the commit graph's cursor on it is not built. Live events carry no `ts` (their arrival time is kept beside them, `Session:time_of`), so a session reattached through a keeper shows the attach time for the events it replays until its transcript is reloaded.
 - Review comments are not offered in the side-by-side diff view, and a comment whose file left the diff is not shown anywhere until the file is back (it is still sent).
 - Scratch buffers that `ui/delete.lua` puts into emptied windows are unnamed.
 - A `vim.ui.select` provider that never calls back leaves the `@` picker state set until the buffer is left.

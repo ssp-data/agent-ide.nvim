@@ -77,12 +77,8 @@ function M.append(add, tl, width, opts)
   end
   if #entries == 0 then return end
   local folds = opts.folds
-  local latest = entries[#entries].event
-  local function is_open(e)
-    local v = folds.prompts[e.event]
-    if v == nil then return e.event == latest end
-    return v
-  end
+  local open_rule = require('agent-ide.ui.queue_keys').is_open
+  local function is_open(e) return open_rule(folds, tl, opts.running, e.event) end
 
   add(('─'):rep(math.max(4, width - 1)), 'AgentIdeAge')
   local n = plural(#entries, 'prompt', 'prompts')

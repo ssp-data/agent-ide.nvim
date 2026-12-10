@@ -201,6 +201,10 @@ require('agent-ide').setup({
       comment = 'c', delete_comment = 'dd', next_comment = ']r', prev_comment = '[r', review = 'gs' },
     -- the comment window over the full diff; save and cancel in normal mode, send in both
     review = { save = '<CR>', send = '<C-CR>', cancel = { 'q', '<Esc><Esc>' } },
+    -- the queue panel's timeline: fold the section or a prompt, every prompt open or closed,
+    -- go to a row's file / commit / call, open a file or page with the system's opener
+    queue = { fold = 'za', fold_open = 'zo', fold_close = 'zc', open_all = 'zR', close_all = 'zM',
+      definition = 'gd', external = 'gx' },
   },
   -- review comments: the kinds a comment can start with (`BUG: …`), each with the description
   -- Claude is given (a comment without one is a NOTE), and the first line of the text sent
@@ -400,7 +404,27 @@ Open a session from the drawer, or start one with `+ New session` under a projec
 
 **While Claude works.** Answers stream into the transcript. A prompt sent while a turn runs is queued by the plugin and sent after that turn, in order. `<C-c>` interrupts the turn and puts the queued prompts back into the prompt buffer.
 
-**Queue panel.** `Q` opens a narrow window left of the transcript with the session's prompts as a timeline: every prompt you sent, the first one too (dim, `✓`; the panel opens at the end), the one Claude works on (`◐`, or `●` while it waits for you) and the ones queued behind it, numbered. It never takes the focus, follows the chat when you open another session, and redraws as prompts go out. `Q` works in the chat, in the drawer (on any row) and in the panel itself, so the panel is one key away wherever you are. In the panel, `<CR>` on a sent or running prompt puts the transcript cursor on it and `<CR>` on a queued one focuses the prompt buffer; `x` takes a queued prompt out of the queue, back into the prompt buffer above your draft; `e` opens a queued prompt in a buffer of its own, where `:w` puts the edited text back in its place in the queue (an empty save takes it out); `dd` deletes a queued prompt (its text goes to the unnamed register) and `J` / `K` move one down or up. Claude only sees a prompt when it starts, so a queued one can be changed until then; one that started while you edited it stays as it was, and `:w` says so. Claude Code reads a prompt sent during a turn only after that turn ends; to have it read sooner, interrupt (`<C-c>`) and send again. `q` closes the panel, `g?` lists its keys.
+**Queue panel.** `Q` opens a narrow window left of the transcript with the prompt Claude works on (`◐`, or `●` while it waits for you, with what it produced so far below it) and the ones queued behind it, numbered, then the session's **timeline**: every prompt you sent, the first one too, with its time and what it produced. It never takes the focus, follows the chat when you open another session, and redraws as prompts go out. `Q` works in the chat, in the drawer (on any row) and in the panel itself, so the panel is one key away wherever you are.
+
+```
+Queue · 1 waiting
+◐ add retry to fetch_models
+1. update the README
+───────────────────────────────────
+▾ Timeline 14:02–15:40 · 4 prompts
+✎9 +140 −38 · ▤1 · ●1 · ✗1 · ⌕1
+14:02 ✓ fix the drawer flicker  ✎2
+14:31 ✓ write a spec for it  ▤1
+14:55 ✓ commit it  ●1
+15:20 ✓ why does test X fail  ✗1 ⌕1
+        ✗ make test
+        ⌕ neovim.io/doc/user/api.html
+        → The fixture lost its cwd.
+```
+
+Under each prompt, only what explains what was done or produced: `✎` the files it changed (lines added and removed, as the edits sent them), `▤` the Markdown files it wrote and the plan it proposed, `●` its commits (from `git commit`'s own output), `✗` the commands that failed, `⌕` the pages it fetched and the searches it ran, and `→` the first line of its last answer. Reads, searches of the code and commands that worked are left out; the transcript keeps everything. The line under the header counts it all for the session. The latest prompt is open, older ones show their counts on their row; `za` on a prompt (or a row under it) opens or closes it, `zR` / `zM` all of them. `za` on the `Timeline` header folds the whole section to one line, so the session's size and agents below come into view; that choice is remembered across restarts (`prefs.json`). When the prompts would take more than half the panel, older ones wait under `… n earlier prompts` (`za` or `<CR>` lists them). `gd` on a row goes to it: a file opens in an editor window at the changed line (never in the transcript or the prompt), a commit opens its full diff, anything else puts the transcript cursor on its call. `gx` opens a file or a page with the system's opener (`vim.ui.open`). `<CR>` on a file opens the full diff of the branch on that file. Times are the transcript's own; for a turn running in this Neovim, when its events arrived. Keys under `keys.queue`.
+
+In the panel, `<CR>` on a sent or running prompt puts the transcript cursor on it and `<CR>` on a queued one focuses the prompt buffer; `x` takes a queued prompt out of the queue, back into the prompt buffer above your draft; `e` opens a queued prompt in a buffer of its own, where `:w` puts the edited text back in its place in the queue (an empty save takes it out); `dd` deletes a queued prompt (its text goes to the unnamed register) and `J` / `K` move one down or up. Claude only sees a prompt when it starts, so a queued one can be changed until then; one that started while you edited it stays as it was, and `:w` says so. Claude Code reads a prompt sent during a turn only after that turn ends; to have it read sooner, interrupt (`<C-c>`) and send again. `q` closes the panel, `g?` lists its keys.
 
 Below the prompts the panel shows what the session weighs and what its turn does, so a session that grows heavy is visible before the limit is:
 
@@ -774,7 +798,7 @@ What it writes, all of it private (new files `0600`, folders it creates `0700`, 
 | Trash (`<YYYYMMDD-HHMMSS>-<id>/` per deleted session) | `stdpath('data')/agent-ide/trash/` | everything `D` moved out of Claude's folder (transcripts, file history, the session's `history.jsonl` lines) and a manifest, until `:AgentsTrash empty` or `trash.keep_days` |
 | `commands.json` | `stdpath('state')/agent-ide/` | Claude's command names last seen per project (at most 50), keyed by a short hash of the project folder, for the `/` menu |
 | `models.json` | `stdpath('state')/agent-ide/` | the models Claude Code last listed (value, name, description, full id), its version and when; nothing about your account |
-| `prefs.json` | `stdpath('state')/agent-ide/` | the model last used (new sessions start with it) and whether the legend is shown |
+| `prefs.json` | `stdpath('state')/agent-ide/` | the model last used (new sessions start with it), whether the legend is shown, and whether the queue panel's Timeline is open |
 | Drafts (`<session id>.md` per prompt buffer) | `stdpath('state')/agent-ide/drafts/` | the text of a prompt buffer as you type it, until it is sent or discarded (see Drafts under [Chat](#chat)) |
 | Reviews (`<folder>-<hash>.json` per work tree) | `stdpath('state')/agent-ide/reviews/` | the review comments you put on lines of the full diff (kind, text, path, line, the line's text, the scope's commit hash) and the session they go to, until they are sent, copied or deleted (see [Full diff](#full-diff)) |
 | Saved prompts (per project) | `stdpath('data')/agent-ide/prompts/<project folder>-<short hash>/`, or `prompts.saved_dir` | the prompts you save with `:w` |
