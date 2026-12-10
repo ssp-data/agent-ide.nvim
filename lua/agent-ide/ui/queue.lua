@@ -25,15 +25,19 @@ local function first_line(text)
 end
 
 ---Rows of the panel for session `s` and `width` columns: lines, highlights and, per line, what
----it stands for ({ kind = 'sent'|'running'|'queued', event = i | n = k }, or an agent's
----`{ kind = 'agent', id }`). With `activity` (`{ now, large }`), the session's size and its
----turn's agents follow the prompts (ui/queue_activity.lua). Pure.
+---it stands for ({ kind = 'sent'|'running'|'queued', event = i | n = k }, a timeline row's
+---`{ kind = 'tl', row, entry }`, `tl_header`, `tl_earlier`, or an agent's `{ kind = 'agent', id }`).
+---The running and queued prompts come first, then the timeline of the prompts sent
+---(ui/queue_timeline.lua) with `view`'s folds (all open by default). With `activity`
+---(`{ now, large }`), the session's size and its turn's agents follow (ui/queue_activity.lua). Pure.
 ---@param s table Session
 ---@param width integer
 ---@param icons table
 ---@param activity? { now: integer, large: integer|false|nil }
+---@param view? { folds?: table, height?: integer, clock?: integer }
 ---@return { lines: string[], hl: table[], rows: table[] }
-function M.layout(s, width, icons, activity)
+function M.layout(s, width, icons, activity, view)
+  view = view or {}
   local truncate = require('agent-ide.ui.layout').truncate
   local out = { lines = {}, hl = {}, rows = {} }
   local function add(text, group, row, prefix, prefix_group)
@@ -44,26 +48,39 @@ function M.layout(s, width, icons, activity)
     if group then out.hl[#out.hl + 1] = { line = n, col_start = #prefix, col_end = #out.lines[n], group = group } end
     out.rows[n] = row
   end
+  -- a line already fitted to the width, with highlight spans ({ col_start, col_end, group })
+  local function add_line(text, group, row, spans)
+    local n = #out.lines + 1
+    out.lines[n] = truncate(text, width - 1)
+    if group then out.hl[#out.hl + 1] = { line = n, col_start = 0, col_end = #out.lines[n], group = group } end
+    for _, sp in ipairs(spans or {}) do
+      if sp[1] < #out.lines[n] then
+        out.hl[#out.hl + 1] = { line = n, col_start = sp[1], col_end = math.min(sp[2], #out.lines[n]), group = sp[3] }
+      end
+    end
+    out.rows[n] = row
+  end
   local running = (s.state == 'busy' or s.state == 'waiting') and s.turn_start <= #s.events
     and s.events[s.turn_start] and s.events[s.turn_start].kind == 'prompt' and s.turn_start or nil
-  local sent = {}
-  for i, ev in ipairs(s.events) do
-    if ev.kind == 'prompt' and not ev.sidechain and i ~= running then sent[#sent + 1] = i end
-  end
+  local tl = require('agent-ide.session.timeline').cached(s)
+  local qt = require('agent-ide.ui.queue_timeline')
   local n = #s.queue
   add(('Queue · %d waiting'):format(n), 'AgentIdeSection', nil, '', nil)
-  for k = 1, #sent do
-    add(s.events[sent[k]].text, 'AgentIdeAge', { kind = 'sent', event = sent[k] }, '✓ ', 'AgentIdeAge')
-  end
   if running then
     local waiting = s.state == 'waiting'
     add(s.events[running].text, nil, { kind = 'running', event = running },
       (waiting and (icons.waiting or '●') or (icons.busy or '◐')) .. ' ', waiting and 'AgentIdeWaiting' or 'AgentIdeBusy')
+    -- what the running turn produced so far
+    for _, e in ipairs(tl.entries) do
+      if e.event == running then qt.rows(add_line, e, '  ', width) end
+    end
   end
   for k, text in ipairs(s.queue) do
     add(text, nil, { kind = 'queued', n = k }, ('%d. '):format(k), 'AgentIdeSection')
   end
-  if #out.lines == 1 then add('nothing sent yet', 'AgentIdeAge', nil, '', nil) end
+  if #out.lines == 1 and #tl.entries == 0 then add('nothing sent yet', 'AgentIdeAge', nil, '', nil) end
+  qt.append(add_line, tl, width, { running = running, height = view.height, clock = view.clock or os.time(),
+    folds = view.folds or { open = true, prompts = {} } })
   if activity then
     require('agent-ide.ui.queue_activity').append(out, s, width,
       { icons = icons, now = activity.now, large = activity.large })
