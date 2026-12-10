@@ -1,10 +1,11 @@
--- The queue panel of a chat: a narrow window left of the transcript listing, as a timeline, the
--- prompts of the session: the last few sent (dim), the one Claude works on, and the ones queued
--- behind it, numbered. `Q` in the chat shows or hides it; it follows the chat to another
--- session and redraws as the session changes. Every prompt sent is listed, the first one too. In
--- the panel: <CR> on a sent or running prompt puts the transcript cursor on it, on a queued one
--- focuses the prompt; `x` takes a queued prompt out of the queue, back into the prompt buffer;
--- `e`, `dd`, `J` and `K` edit, delete and move queued prompts (ui/queue_edit.lua); `q` closes.
+-- The queue panel of a chat: a narrow window left of the transcript listing the prompt Claude
+-- works on (with what it produced so far) and the ones queued behind it, numbered, then the
+-- timeline of the prompts sent, each with its time and what it produced (ui/queue_timeline.lua).
+-- `Q` in the chat shows or hides it; it follows the chat to another session and redraws as the
+-- session changes. In the panel: <CR> on a prompt puts the transcript cursor on it, on a queued
+-- one focuses the prompt; `x` takes a queued prompt out of the queue, back into the prompt
+-- buffer; `e`, `dd`, `J` and `K` edit, delete and move queued prompts (ui/queue_edit.lua); the
+-- timeline's fold and jump keys are in ui/queue_keys.lua; `q` closes.
 local api = vim.api
 
 local M = {}
@@ -12,7 +13,7 @@ local M = {}
 M.WIDTH = 36
 
 local ns = api.nvim_create_namespace('agent-ide.queue')
-local Q = { win = nil, buf = nil, s = nil, rows = {} }
+local Q = { win = nil, buf = nil, s = nil, rows = {}, folds = {} }
 local augroup
 
 local function valid_win(w) return w ~= nil and api.nvim_win_is_valid(w) end
@@ -22,6 +23,14 @@ local function chat() return require('agent-ide.ui.chat') end
 local function first_line(text)
   local l = tostring(text or ''):match('^%s*([^\r\n]*)')
   return l ~= '' and l or '(empty)'
+end
+
+---The event of the prompt Claude works on now, nil when none.
+---@param s table Session
+---@return integer|nil
+function M.running(s)
+  return (s.state == 'busy' or s.state == 'waiting') and s.turn_start <= #s.events
+    and s.events[s.turn_start] and s.events[s.turn_start].kind == 'prompt' and s.turn_start or nil
 end
 
 ---Rows of the panel for session `s` and `width` columns: lines, highlights and, per line, what
@@ -60,8 +69,7 @@ function M.layout(s, width, icons, activity, view)
     end
     out.rows[n] = row
   end
-  local running = (s.state == 'busy' or s.state == 'waiting') and s.turn_start <= #s.events
-    and s.events[s.turn_start] and s.events[s.turn_start].kind == 'prompt' and s.turn_start or nil
+  local running = M.running(s)
   local tl = require('agent-ide.session.timeline').cached(s)
   local qt = require('agent-ide.ui.queue_timeline')
   local n = #s.queue
@@ -88,12 +96,27 @@ function M.layout(s, width, icons, activity, view)
   return out
 end
 
+-- The timeline's folds of the panel's session: its prompts (per session, in memory) and the
+-- section, open or closed everywhere (prefs.json).
+local function folds()
+  local id = Q.s and Q.s.id or ''
+  local f = Q.folds[id]
+  if not f then
+    f = { prompts = {}, all = false }
+    Q.folds[id] = f
+  end
+  f.open = require('agent-ide.prefs').get('timeline') ~= false
+  return f
+end
+
 local function render()
   if not (Q.s and Q.buf and api.nvim_buf_is_valid(Q.buf)) then return end
   local width = valid_win(Q.win) and api.nvim_win_get_width(Q.win) or M.WIDTH
   local cfg = require('agent-ide.config').get()
   local large = (cfg.context or {}).large
-  local l = M.layout(Q.s, width, cfg.icons or {}, { now = vim.uv.now(), large = large })
+  local height = valid_win(Q.win) and api.nvim_win_get_height(Q.win) or nil
+  local l = M.layout(Q.s, width, cfg.icons or {}, { now = vim.uv.now(), large = large },
+    { folds = folds(), height = height, clock = os.time() })
   vim.bo[Q.buf].modifiable = true
   api.nvim_buf_set_lines(Q.buf, 0, -1, false, l.lines)
   vim.bo[Q.buf].modifiable = false
@@ -109,12 +132,51 @@ local function row_at_cursor()
   return Q.rows[api.nvim_win_get_cursor(Q.win)[1]]
 end
 
--- <CR>: a sent or running prompt: the transcript cursor goes to it; a queued one: the prompt.
+-- The transcript cursor on event `event` of the panel's session.
+local function jump(event)
+  local s = Q.s
+  local line = s and require('agent-ide.transcript.locate').line(s.events, event)
+  local twin = chat()._windows().transcript
+  if not line or not valid_win(twin) then return end
+  api.nvim_set_current_win(twin)
+  pcall(api.nvim_win_set_cursor, twin, { math.min(line, api.nvim_buf_line_count(api.nvim_win_get_buf(twin))), 0 })
+  vim.cmd('normal! zv')
+end
+
+local function qkeys() return require('agent-ide.ui.queue_keys') end
+
+-- What the timeline keys work with (ui/queue_keys.lua).
+local function key_ctx()
+  local c = { s = Q.s, folds = folds(), tl = require('agent-ide.session.timeline').cached(Q.s),
+    running = M.running(Q.s), jump = jump, twin = chat()._windows().transcript }
+  c.fold = function(row)
+    qkeys().fold(c, row, 'toggle')
+    render()
+  end
+  return c
+end
+
+-- za, zo, zc: fold the section or a prompt; a prompt closed from a row under it keeps the cursor
+-- on the prompt.
+local function fold(how)
+  if not Q.s then return end
+  local back = qkeys().fold(key_ctx(), row_at_cursor(), how)
+  render()
+  if back and valid_win(Q.win) then
+    for line, row in pairs(Q.rows) do
+      if row.kind == 'sent' and row.event == back then pcall(api.nvim_win_set_cursor, Q.win, { line, 0 }) end
+    end
+  end
+end
+
+-- <CR>: a sent or running prompt: the transcript cursor goes to it; a queued one: the prompt; a
+-- timeline row: its file's full diff, its doc, its commit, its call (ui/queue_keys.lua).
 local function open_row()
   local row = row_at_cursor()
   if not row then return end
   local s = Q.s
   if row.kind == 'queued' then return chat().focus_prompt(s, false) end
+  if qkeys().open(key_ctx(), row) then return end
   local event = row.event
   if row.kind == 'agent' then -- the Agent call that started it
     for i, ev in ipairs(s.events) do
@@ -122,12 +184,7 @@ local function open_row()
     end
     if not event then return end
   end
-  local line = require('agent-ide.transcript.locate').line(s.events, event)
-  local twin = chat()._windows().transcript
-  if not line or not valid_win(twin) then return end
-  api.nvim_set_current_win(twin)
-  pcall(api.nvim_win_set_cursor, twin, { math.min(line, api.nvim_buf_line_count(api.nvim_win_get_buf(twin))), 0 })
-  vim.cmd('normal! zv')
+  jump(event)
 end
 
 -- x: a queued prompt leaves the queue and goes back into the prompt buffer, above the draft.
@@ -174,15 +231,21 @@ local function move_row(by)
 end
 
 local function help()
-  require('agent-ide.ui.help').open('Agent-IDE queue', {
-    { key = '<CR>', desc = 'sent or running prompt: go to it in the transcript; queued: focus the prompt; agent: its call in the transcript' },
+  local keys = require('agent-ide.util.keys')
+  local rows = {
+    { key = '<CR>', desc = 'prompt: go to it in the transcript; queued: focus the prompt; agent: its call; timeline: a file\'s full diff, a doc, a commit\'s full diff, else its call' },
     { key = 'x', desc = 'queued prompt: take it out of the queue, back into the prompt buffer' },
     { key = 'e', desc = 'queued prompt: edit it in a buffer; :w puts it back in the queue' },
     { key = 'dd', desc = 'queued prompt: delete it (the text goes to the unnamed register)' },
     { key = 'J / K', desc = 'queued prompt: move it down / up in the queue' },
-    { key = 'q', desc = 'close the panel' },
-    { key = require('agent-ide.util.keys').label(require('agent-ide.ui.chat_keys').keys().queue) or 'Q', desc = 'close the panel (the same key shows it again from the chat or the drawer)' },
-  }, { win = Q.win })
+  }
+  for _, h in ipairs(qkeys().HELP) do
+    local label = keys.label(keys.get('queue', h[1]))
+    if label then rows[#rows + 1] = { key = label, desc = h[2] } end
+  end
+  rows[#rows + 1] = { key = 'q', desc = 'close the panel' }
+  rows[#rows + 1] = { key = keys.label(require('agent-ide.ui.chat_keys').keys().queue) or 'Q', desc = 'close the panel (the same key shows it again from the chat or the drawer)' }
+  require('agent-ide.ui.help').open('Agent-IDE queue', rows, { win = Q.win })
 end
 
 -- While the panel shows a running turn, its clock ticks once a second (no other work).
@@ -221,6 +284,18 @@ local function ensure_buf(s)
   map('dd', delete_row, 'delete a queued prompt')
   map('J', function() move_row(1) end, 'move a queued prompt down')
   map('K', function() move_row(-1) end, 'move a queued prompt up')
+  -- the timeline (config keys.queue)
+  local keys = require('agent-ide.util.keys')
+  local function each(name, fn, desc)
+    for _, lhs in ipairs(keys.get('queue', name)) do map(lhs, fn, desc) end
+  end
+  each('fold', function() fold('toggle') end, 'fold the timeline or a prompt')
+  each('fold_open', function() fold('open') end, 'open a fold')
+  each('fold_close', function() fold('close') end, 'close a fold')
+  each('open_all', function() if Q.s then qkeys().fold_all(key_ctx(), true); render() end end, 'open every prompt')
+  each('close_all', function() if Q.s then qkeys().fold_all(key_ctx(), false); render() end end, 'close every prompt')
+  each('definition', function() if Q.s then qkeys().definition(key_ctx(), row_at_cursor()) end end, 'go to it')
+  each('external', function() qkeys().external(row_at_cursor()) end, 'open with the system')
   map('q', function() M.close() end, 'close')
   for _, lhs in ipairs(require('agent-ide.util.keys').list(require('agent-ide.ui.chat_keys').keys().queue)) do
     map(lhs, function() M.close() end, 'close')
@@ -265,13 +340,14 @@ function M.open(s)
   end
   render()
   tick()
-  -- every prompt is listed: a panel just shown starts at the last one, where the work is
+  -- a panel just shown starts where the work is: the running prompt, else the last one sent
   if fresh and valid_win(Q.win) then
-    local last = 1
+    local at, last = nil, 1
     for line, row in pairs(Q.rows) do
-      if row.kind ~= 'agent' and line > last then last = line end
+      if row.kind == 'running' then at = line end
+      if row.kind == 'sent' and line > last then last = line end
     end
-    pcall(api.nvim_win_set_cursor, Q.win, { last, 0 })
+    pcall(api.nvim_win_set_cursor, Q.win, { at or last, 0 })
   end
 end
 

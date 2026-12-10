@@ -1,11 +1,12 @@
 -- Small preferences the plugin remembers across restarts, in stdpath('state')/agent-ide/prefs.json:
--- { "version": 1, "model": <the model last used>, "legend": <true|false, the gL toggle> }.
+-- { "version": 1, "model": <the model last used>, "legend": <true|false, the gL toggle>,
+--   "timeline": <true|false, the queue panel's Timeline section open> }.
 -- Read once at setup; written atomically (util/jsonfile.lua) when a value changes.
 local jsonfile = require('agent-ide.util.jsonfile')
 
 local M = {}
 
-local KEYS = { model = 'string', legend = 'boolean' }
+local KEYS = { model = 'string', legend = 'boolean', timeline = 'boolean' }
 
 local values = {} ---@type table<string, any>
 local loaded = false
@@ -28,7 +29,7 @@ function M.load()
   loaded = true
 end
 
----@param name 'model'|'legend'
+---@param name 'model'|'legend'|'timeline'
 ---@return any
 function M.get(name)
   if not loaded then M.load() end
@@ -36,7 +37,7 @@ function M.get(name)
 end
 
 ---Remember `value` for `name` (nil forgets it); written only when it changed.
----@param name 'model'|'legend'
+---@param name 'model'|'legend'|'timeline'
 ---@param value any
 function M.set(name, value)
   if not loaded then M.load() end

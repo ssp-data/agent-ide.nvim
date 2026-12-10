@@ -295,7 +295,7 @@ T['Q opens the panel left of the transcript; it shows the running and queued pro
   child.lua('vim.api.nvim_set_current_win(...)', { panel().win })
   child.lua('_G.rows = nil; require("agent-ide.ui.help").open = function(_, rows) _G.rows = rows end')
   child.type_keys('g?')
-  eq(vim.tbl_map(function(r) return r.key end, child.lua_get('_G.rows')), { '<CR>', 'x', 'e', 'dd', 'J / K', 'q', 'Q / <leader>aQ' })
+  eq(vim.tbl_map(function(r) return r.key end, child.lua_get('_G.rows')), { '<CR>', 'x', 'e', 'dd', 'J / K', 'za', 'zo', 'zc', 'zR', 'zM', 'gd', 'gx', 'q', 'Q / <leader>aQ' })
   child.type_keys('q')
   eq(panel().win, nil)
 end
@@ -374,6 +374,64 @@ T['queued prompts: e edits one in a buffer and :w puts it back; dd deletes; J an
   child.cmd('write')
   eq(q(), { 'two, edited\n  second line ' })
   eq(child.lua_get('_G.notes[#_G.notes]'):find('no longer queued', 1, true) ~= nil, true)
+end
+
+T['timeline keys: za folds the section (remembered) and a prompt; gd opens a file; gx a page'] = function()
+  start({})
+  child.lua('vim.o.columns = 220; vim.o.lines = 50')
+  open_new()
+  vim.fn.writefile({ 'one', 'two', 'three' }, repo .. '/notes.txt')
+  -- a session that edited a file and looked up a page (events as a transcript gives them)
+  child.lua([[
+    local repo = ...
+    local s = require('agent-ide.ui.chat').current()
+    s.events = {
+      { kind = 'prompt', text = 'older', ts = 1767323045 },
+      { kind = 'prompt', text = 'tidy notes', ts = 1767323105 },
+      { kind = 'tool_call', id = 'e', name = 'Edit', input = { file_path = repo .. '/notes.txt', old_string = 'x', new_string = 'two' } },
+      { kind = 'tool_result', id = 'e', text = 'ok' },
+      { kind = 'tool_call', id = 'f', name = 'WebFetch', input = { url = 'https://example.org/doc' } },
+      { kind = 'tool_result', id = 'f', text = 'page' },
+      { kind = 'text', text = 'Done.' },
+    }
+    s:_emit('events')
+    _G.opened = {}
+    vim.ui.open = function(t) table.insert(_G.opened, t) end
+  ]], { repo })
+  child.type_keys('Q')
+  local function line_of(text)
+    local l = all_panel_lines() or {}
+    return has_line(l, text)
+  end
+  wait_for(function() return line_of('✎ notes.txt') ~= nil end, 'file row')
+  local function at(text)
+    child.lua('vim.api.nvim_set_current_win(...)', { panel().win })
+    child.lua('vim.api.nvim_win_set_cursor(0, { ..., 0 })', { line_of(text) })
+  end
+  -- gx on the page; gd on the file: an editor window, on the changed line
+  at('⌕ example.org/doc')
+  child.type_keys('gx')
+  eq(child.lua_get('_G.opened'), { 'https://example.org/doc' })
+  at('✎ notes.txt')
+  child.type_keys('gd')
+  eq(child.lua_get('vim.api.nvim_buf_get_name(0)'), repo .. '/notes.txt')
+  eq(child.lua_get('vim.api.nvim_win_get_cursor(0)[1]'), 2)
+  eq(child.lua_get('vim.bo.buftype'), '')
+  -- za on a row under the prompt closes the prompt, the cursor on it
+  at('✎ notes.txt')
+  child.type_keys('za')
+  eq(line_of('✎ notes.txt'), nil)
+  eq(child.lua_get('vim.api.nvim_get_current_line()'):match('✓ tidy notes.*$'), '✓ tidy notes  ✎1 ⌕1')
+  child.type_keys('za')
+  eq(line_of('✎ notes.txt') ~= nil, true)
+  -- za on the header: the section closes to one line, and stays closed (prefs.json)
+  at('▾ Timeline')
+  child.type_keys('za')
+  eq(line_of('▸ Timeline · 2 prompts · ✎1 ⌕1') ~= nil, true)
+  eq(line_of('tidy notes'), nil)
+  eq(child.lua_get('require("agent-ide.prefs").get("timeline")'), false)
+  child.type_keys('zo')
+  eq(line_of('▾ Timeline') ~= nil, true)
 end
 
 return T

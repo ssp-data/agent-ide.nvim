@@ -91,6 +91,12 @@ defaults = function()
         -- review comments: one on the line under the cursor (on a commented line: edit it), delete
         -- it, step commented lines, and finish the review (the comments into the prompt, asks how)
         comment = 'c', delete_comment = 'dd', next_comment = ']r', prev_comment = '[r', review = 'gs' },
+      -- the queue panel's timeline (Q), buffer-local; each a key, a list of keys, or false. fold:
+      -- the Timeline header folds the section, a prompt (or a row under it) folds that prompt;
+      -- definition: go to a row's file, commit, call or prompt; external: open a file or a page
+      -- with the system's opener (vim.ui.open)
+      queue = { fold = 'za', fold_open = 'zo', fold_close = 'zc', open_all = 'zR', close_all = 'zM',
+        definition = 'gd', external = 'gx' },
       -- the comment editor (a small window over the full diff), buffer-local; save and cancel in
       -- normal mode, send (this one comment to Claude at once) in normal and insert mode
       review = { save = '<CR>', send = '<C-CR>', cancel = { 'q', '<Esc><Esc>' } },
