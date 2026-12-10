@@ -2,6 +2,8 @@
 
 This release is about finding your way: through what a session did, and between sessions and folders. The queue panel now has a timeline of every prompt you sent and what each one produced, and new keys jump between active sessions of any project, back to the last one, or into a folder no session has run in yet.
 
+![The queue panel's timeline: each prompt with its time, the files it changed, and the first line of its answer](https://github.com/ssp-data/agent-ide.nvim/releases/download/v0.3.1/timeline.png)
+
 **Highlights**
 
 - **Timeline in the queue panel.** `Q` lists every prompt you sent with its time, how long its turn took, and what it produced: files changed with lines added and removed, Markdown files and the plan, commits, failed commands, pages looked up, and the first line of the last answer. `<CR>` or `gd` on a row goes to the file, the commit's full diff or the place in the transcript; `gx` opens a file or page with the system's opener, `p` previews the transcript spot without leaving the panel. The 5 newest prompts are open (`queue.open_prompts`); `za`, `zR`, `zM`, `]]` and `[[` fold and step through them.
