@@ -91,6 +91,15 @@ defaults = function()
         -- review comments: one on the line under the cursor (on a commented line: edit it), delete
         -- it, step commented lines, and finish the review (the comments into the prompt, asks how)
         comment = 'c', delete_comment = 'dd', next_comment = ']r', prev_comment = '[r', review = 'gs' },
+      -- the queue panel's timeline (Q), buffer-local; each a key, a list of keys, or false. fold:
+      -- the Timeline header folds the section, a prompt (or a row under it) folds that prompt;
+      -- definition: go to a row's file (also <CR>), commit, call or prompt; diff: the full diff
+      -- on a row's file or commit; external: open a file or a page with the system's opener
+      -- (vim.ui.open); preview: the transcript shows the row's place, the cursor stays in the
+      -- panel; next_prompt / prev_prompt: the cursor to the next / previous prompt
+      queue = { fold = 'za', fold_open = 'zo', fold_close = 'zc', open_all = 'zR', close_all = 'zM',
+        definition = 'gd', diff = '<leader>gd', external = 'gx', preview = 'p',
+        next_prompt = ']]', prev_prompt = '[[' },
       -- the comment editor (a small window over the full diff), buffer-local; save and cancel in
       -- normal mode, send (this one comment to Claude at once) in normal and insert mode
       review = { save = '<CR>', send = '<C-CR>', cancel = { 'q', '<Esc><Esc>' } },
@@ -119,6 +128,10 @@ defaults = function()
     -- ask_picker: 'float' (Claude's asks in the plugin's window, the question on its own rows)
     -- or 'select' (your `vim.ui.select`, the question as its prompt)
     chat = { auto_slash = true, at_picker = true, prompt_label = true, ask_picker = 'float' },
+    -- the queue panel left of the transcript (`Q`): open: shown with every chat where the
+    -- transcript keeps 80 columns beside it (until you close it with `Q` or `q`; `Q` brings it back); open_prompts: how many of the newest prompts in
+    -- its timeline show what they produced (older ones fold; `za` on any)
+    queue = { open = true, open_prompts = 5 },
     -- context: the size of a session's conversation (the input tokens of its last request; the
     -- chat's winbar shows it as `~123k`). From `threshold` tokens on (false: never) the plugin
     -- asks before a send that resumes a session without a process (Send / Compact first /

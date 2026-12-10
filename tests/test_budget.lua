@@ -159,4 +159,34 @@ T['cold Lua scan never blocks the UI longer than 16 ms'] = function()
   check('cold Lua scan block', measure('lua').block, 16)
 end
 
+-- The queue panel's timeline: built when the events change, not on each second's redraw.
+T['timeline of a 20 000-event session built under 50 ms; unchanged, read from the cache under 1 ms'] = function()
+  local timeline = require('agent-ide.session.timeline')
+  local events = {}
+  local n = 0
+  while #events < 20000 do
+    n = n + 1
+    local id = 't' .. n
+    events[#events + 1] = { kind = 'prompt', text = 'Synthetic prompt ' .. n, ts = 1767323045 + n * 60 }
+    events[#events + 1] = { kind = 'tool_call', id = id .. 'e', name = 'Edit',
+      input = { file_path = '/w/p/f' .. (n % 40) .. '.lua', old_string = 'a\nb', new_string = 'a\nb\nc' } }
+    events[#events + 1] = { kind = 'tool_result', id = id .. 'e', text = 'ok' }
+    events[#events + 1] = { kind = 'tool_call', id = id .. 'b', name = 'Bash', input = { command = 'make test' } }
+    events[#events + 1] = { kind = 'tool_result', id = id .. 'b', text = 'line\n', is_error = n % 7 == 0 }
+    events[#events + 1] = { kind = 'text', text = 'Synthetic answer ' .. n .. '.\nMore.' }
+  end
+  local best, cached = math.huge, math.huge
+  for _ = 1, RUNS do
+    local s = { cwd = '/w/p', events = events }
+    local t0 = vim.uv.hrtime()
+    timeline.cached(s)
+    best = math.min(best, (vim.uv.hrtime() - t0) / 1e6)
+    t0 = vim.uv.hrtime()
+    timeline.cached(s)
+    cached = math.min(cached, (vim.uv.hrtime() - t0) / 1e6)
+  end
+  check('timeline build', best, 50)
+  check('timeline cached', cached, 1)
+end
+
 return T

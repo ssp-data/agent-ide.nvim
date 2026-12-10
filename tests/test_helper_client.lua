@@ -151,6 +151,26 @@ T['helper history equals lua history on fixtures'] = function()
   end
 end
 
+T['helper history equals lua history with record timestamps (ts)'] = function()
+  need_helper()
+  local path = temp_dir() .. '/-ts/ts.jsonl'
+  local function rec(t) return vim.json.encode(t) .. '\n' end
+  synth.write(path, table.concat({
+    rec({ type = 'user', timestamp = '2026-01-02T03:04:05.678Z', message = { content = 'first' } }),
+    rec({ type = 'assistant', timestamp = '2026-01-02T03:04:09Z', message = { content = {
+      { type = 'text', text = 'a' }, { type = 'tool_use', id = 't1', name = 'Bash', input = { command = 'ls' } } } } }),
+    rec({ type = 'user', timestamp = '2026-02-30T00:00:00Z', message = { content = 'bad day' } }),
+    rec({ type = 'user', timestamp = 7, message = { content = 'number' } }),
+    rec({ type = 'system', subtype = 'x', timestamp = '2026-01-02T03:05:00Z', content = 'c' }),
+  }))
+  local h = history(path)
+  eq(index.backend(), 'helper')
+  local l = lua_only(function() return history(path) end)
+  eq(h[1].ts, 1767323045)
+  eq(h[4].ts, nil)
+  eq(vim.deep_equal(h, l), true)
+end
+
 T['a history response of 40 MB arrives quickly and keeps the helper'] = function()
   need_helper()
   local path = temp_dir() .. '/-big/big.jsonl'
