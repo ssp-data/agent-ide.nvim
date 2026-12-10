@@ -137,6 +137,17 @@ T['open: fresh UUID v4, same object for the same id, all in creation order'] = f
     { {}, '', 1, {}, {}, false, false, false })
 end
 
+T['time_of: an event appended live gets its arrival time beside it; ts from a transcript wins'] = function()
+  local s = new()
+  local ev = { kind = 'text', text = 'a' }
+  local before = os.time()
+  s:_append(ev)
+  eq(ev, { kind = 'text', text = 'a' }) -- the event stays what Claude sent
+  eq(s:time_of(ev) >= before and s:time_of(ev) <= os.time(), true)
+  eq(s:time_of({ kind = 'text', text = 'b', ts = 1767323045 }), 1767323045)
+  eq(s:time_of({ kind = 'text', text = 'c' }), nil)
+end
+
 T['new session happy path: idle -> busy -> idle, events prompt + text'] = function()
   local log = script(turn('hello', 'Hello there'))
   local s = new()
