@@ -58,6 +58,7 @@ end
 ---@param agent string
 ---@param force? boolean
 function M.maybe_poll(agent, force)
+  if vim.env.AGENT_IDE_TESTING == '1' and not force then return end
   if not agent or agent == 'claude' or inflight[agent] then return end
   local all = require('agent-ide.config').get().agents
   local cfg = type(all) == 'table' and all[agent]

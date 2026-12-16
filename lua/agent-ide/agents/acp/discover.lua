@@ -108,6 +108,7 @@ end
 ---@param on_change? fun()
 ---@param force? boolean ignore TTL
 function M.refresh(on_change, force)
+  if vim.env.AGENT_IDE_TESTING == '1' and not force then return end
   local agents_cfg = require('agent-ide.config').get().agents
   if type(agents_cfg) ~= 'table' then return end
   local now = vim.uv.now()
