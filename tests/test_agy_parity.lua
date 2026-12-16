@@ -267,6 +267,8 @@ T['external session discovery + session/load import + ACP search + agy quota foo
   ))
   local m = discover.parse_entry('agy', { sessionId = 'ext-sid-42', cwd = dir, title = 'External Agy Chat', updatedAt = '2026-12-16T18:00:00Z' })
   eq({ m.id, m.agent, m.agent_session_id, m.external }, { 'ext-sid-42', 'agy', 'ext-sid-42', true })
+  -- agy lists every session it ever had; one whose folder is gone (a temp dir) is not shown
+  eq(discover.parse_entry('agy', { sessionId = 'gone', cwd = dir .. '/no-such-folder', title = 'x' }), nil)
   local s = session.open({ id = m.id, cwd = dir, agent = 'agy', agent_session_id = m.agent_session_id, external = true, title = m.title })
   local done = false
   s:load(function() done = true end)

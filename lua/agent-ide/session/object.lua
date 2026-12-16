@@ -335,7 +335,9 @@ end
 ---@param opts { id?: string, cwd: string, path?: string, title?: string, agent?: string, agent_session_id?: string, external?: boolean }
 ---@param id string
 function M.new(opts, id)
-  local name = opts.agent or agents.default()
+  -- an existing session (it has an id) that names no agent is a Claude one: the scan of
+  -- Claude's transcripts carries no agent, and must not follow a default set to another agent
+  local name = opts.agent or (opts.id and 'claude') or agents.default()
   local adapter, err = agents.get(name)
   if not adapter then error('agent-ide: ' .. tostring(err), 2) end
   return setmetatable({

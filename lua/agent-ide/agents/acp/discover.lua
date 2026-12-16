@@ -26,7 +26,7 @@ local function child_env(extra)
   return env
 end
 
----Convert a `session/list` entry into a `SessionMeta` for the drawer.
+---Convert a `session/list` entry into a `SessionMeta` for the drawer (nil when its folder is gone).
 ---@param agent string
 ---@param raw table { sessionId, cwd, title?, updatedAt? }
 ---@return table|nil
@@ -35,6 +35,9 @@ function M.parse_entry(agent, raw)
   local sid = str(raw.sessionId)
   local cwd = str(raw.cwd)
   if not sid or not cwd then return nil end
+  -- the agent lists every session it ever had, those of deleted (temp) folders too: the
+  -- drawer shows only the ones whose folder still exists
+  if vim.fn.isdirectory(cwd) ~= 1 then return nil end
   local ts = status._parse_time(raw.updatedAt) or os.time()
   return {
     id = sid,

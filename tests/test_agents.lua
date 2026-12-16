@@ -65,6 +65,16 @@ T['a session opened without an agent is a Claude session'] = function()
   eq(t.agent, 'claude')
 end
 
+T['an existing session without an agent stays Claude when another agent is the default'] = function()
+  config.setup({ default_agent = 'agy' })
+  -- a Claude transcript from the scan carries no agent: it must not become an agy session
+  local s = session.open({ id = 'claude-old-1', cwd = dir, path = dir .. '/x.jsonl' })
+  eq(s.agent, 'claude')
+  eq(s.adapter, agents.get('claude'))
+  -- a brand-new session follows the default
+  eq(session.open({ cwd = dir }).agent, 'agy')
+end
+
 -- Golden: the Action and wire sequence of one streamed turn, as the Session produced it
 -- before the adapter (tests/test_session.lua holds the full set; this is the shape).
 T['golden: one turn through the Claude adapter keeps events, raw lines and sent lines'] = function()

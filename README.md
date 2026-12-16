@@ -1,12 +1,12 @@
 # Agent-IDE.nvim (Agents Drawer)
 
-A Neovim plugin to run and review all your Claude Code sessions from one place: a drawer lists every session grouped by git repository, you chat in native buffers (a prompt buffer to write, a Markdown buffer to read), and you review what the agent changed with git diffs, without leaving Neovim.
+A Neovim plugin to run and review all your Claude Code and Antigravity CLI sessions from one place: a drawer lists every session grouped by git repository, you chat in native buffers (a prompt buffer to write, a Markdown buffer to read), and you review what the agent changed with git diffs, without leaving Neovim.
 
 YT Video with demoing the features:
 [![YouTube Video](docs/images/main.webp)](https://www.youtube.com/watch?v=0uQ2r7eiQjE)
 
 > [!NOTE]
-> **Agent-IDE supports Claude Code and Antigravity CLI (`agy`)** — plus any other agent that speaks the Agent Client Protocol (ACP) such as Gemini CLI, opencode, or Codex via Zed's [codex-acp](https://github.com/zed-industries/codex-acp). Set `default_agent = 'agy'` to default to Antigravity, or use `<leader>A` in the drawer / `:AgentsNew [agent]` to mix Claude and Antigravity sessions side by side in the same projects.
+> **Agent-IDE supports Claude Code and Antigravity CLI (`agy`).** Both run in the same drawer, chat, queue panel, git review and search, side by side in the same projects. Pick the agent for a new session with `<leader>A` in the drawer or `:AgentsNew [agent]` (remembered), or pin one with `default_agent`. See [Antigravity (agy)](#antigravity-agy) for what differs. Other agents that speak the Agent Client Protocol (ACP), such as Gemini CLI, opencode or Codex through Zed's [codex-acp](https://github.com/zed-industries/codex-acp), can be added under `agents`; they are less tested.
 
 ## Why I built Agent-IDE?
 
@@ -56,7 +56,7 @@ You might ask why not a terminal-based TUI, now that Herdr, Rex, and others are 
 - **Fuzzy search** across all sessions and every prompt you ever sent
 - **Reusable prompts**: a prompt library, skills and commands, saved prompts per project
 - **Status in your statusline** (and an Omarchy bar widget): state, model, quota
-- **Uses your Claude subscription** through the Claude Code CLI; no API key
+- **Claude Code and Antigravity CLI** side by side, each through its own CLI on your subscription; no API key
 - **Fast**: Rust helper for scanning, search and file watching, with a Lua fallback
 
 
@@ -65,7 +65,7 @@ Although it's not the same, the agents-IDE does an fraction of it. What's compar
 
 ## Status
 
-Everything above is built and in daily use: the drawer, chat with Claude Code from Neovim, reusable prompts, git review with the diff view and the commit graph, search across all sessions, and the Omarchy indicator (see `omarchy/io.github.sspaeti.agent-ide/README.md`). Other agents (Codex, Gemini, opencode) are not part of this version; the parked work is on the `acp` branch.
+Everything above is built and in daily use: the drawer, chat with Claude Code and Antigravity CLI from Neovim, reusable prompts, git review with the diff view and the commit graph, search across all sessions, and the Omarchy indicator (see `omarchy/io.github.sspaeti.agent-ide/README.md`). Other ACP agents (Gemini CLI, opencode, codex-acp) can be configured but are less tested.
 
 ## Prerequisites
 
@@ -73,6 +73,7 @@ Everything above is built and in daily use: the drawer, chat with Claude Code fr
 |---|---|---|
 | Neovim 0.12 or newer | required | |
 | Claude Code, logged in with a subscription | required | The plugin reads the transcripts Claude Code writes to `~/.claude/projects`, asks `claude agents --json` which sessions are running, and runs `claude -p` for the chat (and `claude --resume` in a tmux pane for native Claude). Tested with Claude Code 2.1.306 |
+| Antigravity CLI (`agy`), logged in | optional | Antigravity sessions: the chat runs `agy acp`, `gT` continues in `agy --resume`, the footer quota comes from `agy usage --json`. Tested with Antigravity ACP server 1.5.32. Without `agy` on `PATH` the plugin is Claude only |
 | `git` | recommended | The `Changes` and `Commits` sections and the diff view. Grouping sessions by repository reads the `.git` folders and works without it |
 | A [Nerd Font](https://www.nerdfonts.com) in the terminal | recommended | The default icons (`icons_style = 'nerd'`). Without one, set `icons_style = 'plain'` |
 | Extended keys in the terminal (and in tmux) | recommended | `<C-CR>` sends the prompt only when the terminal, and tmux if you use it, pass `<C-CR>` on to Neovim; see [Settings you may need](#settings-you-may-need). `<leader><CR>` sends without it |
@@ -487,6 +488,25 @@ Shells · 1 running
 
 **Subscription.** The plugin removes `ANTHROPIC_API_KEY` from the environment of every Claude process it starts, so Claude uses your subscription login and never bills an API key (`claude.strip_api_key = false` keeps it).
 
+### Antigravity (agy)
+
+Antigravity CLI sessions live in the same drawer, chat, prompt buffer, queue panel (timeline, activity, todos), git review, review comments, search and footer as Claude's. Start one with `<leader>A` on a project row (or `:AgentsNew agy`); the choice is remembered for the next `+ New session` (`default_agent` pins it). Their rows carry a small `agy` tag, answers are headed `## Antigravity`. Opening an existing Claude session always stays Claude, whatever the default is.
+
+- **Model and thinking level**: `<leader>M` picks the model, then the thinking level (`low` to `xhigh`) when the model has one.
+- **Modes** (`<S-Tab>`): `default` (asks), `accept-edits`, `auto`. In `auto` edits and safe commands go through; destructive ones (`sudo`, `rm -rf`, `git push`, `git reset --hard`, `git clean -f`, …) still ask.
+- **History**: the plugin keeps each Antigravity session's events in its own log (see [Privacy](#privacy)). Sessions you started in a terminal `agy` are listed (through `agy acp`'s `session/list`) and imported on first open; ones whose folder no longer exists are left out.
+- **Background**: Antigravity sessions run under a keeper too and survive quitting Neovim.
+- **Native**: `gT` continues the session in `agy --resume` in a tmux pane.
+- **Quota**: the footer shows Antigravity's limits while an Antigravity chat has focus, from `<dir>/agy.json` beside a `quota.file` ending in `claude.json`, `quota.files.agy`, or `agy usage --json`.
+
+Known limitations (Antigravity ACP server 1.5.32):
+
+- **No `/compact`**: `agy acp` never answers it, so `<leader>aC` shows a notice; compact in native `agy` with `gT`.
+- **No "running elsewhere" detection**: `agy` has nothing like `claude agents --json`, so a session open in a terminal `agy` is not marked, and `X` (close in a tmux pane) is Claude only. Do not drive the same session from a terminal and the plugin at once.
+- **Delete** (`D`) moves only the plugin's log to the trash; Antigravity's own conversation store is left as it is.
+- **Search** reads the plugin's logs with exact word matching; the Rust helper's typo-tolerant search covers Claude's transcripts only.
+- **No plan mode** unless the agent offers one.
+
 ### Background sessions
 
 Every Claude the plugin starts runs under a **keeper**: a small headless Neovim of the plugin's own (`nvim --headless --clean -l lua/agent-ide/keeper/main.lua`), started detached, that owns Claude's pipes and keeps every line sent and received. Quitting Neovim, on purpose or by a crash, leaves Claude running: a turn goes on, an ask waits, and the prompts still queued are handed to the keeper, which sends them one after the other as each turn ends. Nothing is lost and nothing asks you before you quit.
@@ -753,7 +773,7 @@ Modules jobs:
 | `ui/` | everything you see; pure layout (`tree.lua`, `layout.lua`, `graph_render.lua`) is kept apart from windows |
 
 
-The **keeper**, the agent abstraction of the **parked** `acp` branch and more are drawn in [ARCHITECTURE.md](ARCHITECTURE.md).
+The **keeper**, the agent abstraction and more are drawn in [ARCHITECTURE.md](ARCHITECTURE.md). Every session runs through an adapter (`lua/agent-ide/agents/`): Claude's (`claude -p`, stream-json) or the ACP one (JSON-RPC over stdio, `agy acp`), both turning their wire into the same events.
 
 ## Token usage
 
