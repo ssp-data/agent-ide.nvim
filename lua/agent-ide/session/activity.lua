@@ -7,8 +7,8 @@
 -- caller passes the clock (`now`, milliseconds).
 local M = {}
 
--- Tool calls that start a subagent (`Task` in older Claude Code versions).
-local AGENT_TOOLS = { Agent = true, Task = true }
+-- Tool calls that start a subagent (`Task` in older Claude Code versions, `invoke_subagent` in Antigravity).
+local AGENT_TOOLS = { Agent = true, Task = true, invoke_subagent = true }
 
 -- A main-thread request that writes at least this many tokens more to the cache than the
 -- conversation grew since the request before wrote the conversation again: the cache had
@@ -71,9 +71,22 @@ function M.stopped(act, now)
   end
 end
 
--- Claude's todo list from a TodoWrite call: { text, status } per item.
-local function todos_of(input)
-  if type(input) ~= 'table' or type(input.todos) ~= 'table' then return nil end
+-- Todo list from Claude's `TodoWrite` (`input.todos`) or Antigravity's `update_steps` (`input.steps`).
+local function todos_of(name, input)
+  if type(input) ~= 'table' then return nil end
+  if name == 'update_steps' and type(input.steps) == 'table' then
+    local list = {}
+    for _, t in ipairs(input.steps) do
+      if type(t) == 'table' and str(t.title) then
+        local st = str(t.status) or 'pending'
+        local norm = (st == 'done' or st == 'completed') and 'completed'
+          or (st == 'in_progress' and 'in_progress' or 'pending')
+        list[#list + 1] = { text = t.title, status = norm }
+      end
+    end
+    return list
+  end
+  if type(input.todos) ~= 'table' then return nil end
   local list = {}
   for _, t in ipairs(input.todos) do
     if type(t) == 'table' and str(t.content) then
@@ -84,20 +97,22 @@ local function todos_of(input)
   return list
 end
 
----A transcript event: a main-thread Agent call starts a subagent, its result ends it (unless
----the agent went to the background, then its task's notification does); a TodoWrite call
----replaces the todo list.
+---A transcript event: a main-thread Agent/invoke_subagent call starts a subagent, its result ends
+---it; a TodoWrite or update_steps call replaces the todo list.
 ---@param act table
 ---@param ev table
 ---@param now integer|nil
 function M.event(act, ev, now)
   if ev.sidechain then return end
-  if ev.kind == 'tool_call' and ev.name == 'TodoWrite' then
-    act.todos = todos_of(ev.input) or act.todos
+  if ev.kind == 'tool_call' and (ev.name == 'TodoWrite' or ev.name == 'update_steps') then
+    act.todos = todos_of(ev.name, ev.input) or act.todos
   elseif ev.kind == 'tool_call' and AGENT_TOOLS[ev.name] and str(ev.id) and not act.agents[ev.id] then
     local input = type(ev.input) == 'table' and ev.input or {}
+    local kind = str(input.subagent_type) or str(input.Role) or str(input.TypeName) or 'agent'
+    local desc = str(input.description) or str(input.Prompt) or ''
+    if #desc > 80 then desc = desc:sub(1, 77) .. '...' end
     act.agents[ev.id] = {
-      id = ev.id, kind = str(input.subagent_type) or 'agent', desc = str(input.description) or '',
+      id = ev.id, kind = kind, desc = desc,
       tokens = nil, tools = 0, tool = nil, status = 'running', started = now, ended = nil,
       background = input.run_in_background == true,
     }
@@ -196,8 +211,8 @@ function M.replay(events)
   if not act.todos then
     for i = from - 1, 1, -1 do
       local ev = events[i]
-      if ev.kind == 'tool_call' and ev.name == 'TodoWrite' and not ev.sidechain then
-        act.todos = todos_of(ev.input)
+      if ev.kind == 'tool_call' and (ev.name == 'TodoWrite' or ev.name == 'update_steps') and not ev.sidechain then
+        act.todos = todos_of(ev.name, ev.input)
         break
       end
     end

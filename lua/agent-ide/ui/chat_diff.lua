@@ -9,7 +9,7 @@ local render = require('agent-ide.transcript.render')
 local M = {}
 
 local NOTICE = 'no Edit or Write of a file here'
-local TOOLS = { Edit = true, Write = true, MultiEdit = true }
+local TOOLS = { Edit = true, Write = true, MultiEdit = true, edit_file = true, write_file = true }
 
 local function notify(msg) vim.notify('Agent-IDE: ' .. msg, vim.log.levels.INFO) end
 
@@ -18,7 +18,8 @@ local function headers(s)
   local out = {}
   for _, ev in ipairs(s.events or {}) do
     local input = ev.input
-    if ev.kind == 'tool_call' and TOOLS[ev.name] and type(input) == 'table' and type(input.file_path) == 'string' then
+    if ev.kind == 'tool_call' and (TOOLS[ev.name] or ev.acp_kind == 'edit')
+      and type(input) == 'table' and type(input.file_path) == 'string' then
       out[('▸ %s: %s'):format(ev.name, (render.tool_parts(ev.name, input)))] = input.file_path
     end
   end

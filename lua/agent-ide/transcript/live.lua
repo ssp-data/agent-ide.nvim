@@ -14,9 +14,14 @@ View.__index = View
 
 -- `marks`: the answer-start lines (1-based, relative to `lines`) of what was rendered; `diff`:
 -- its added, removed and command lines and its colour-code spans.
-local function render_range(events, first, last, lines, levels, marks, diff)
+local function render_opts(s)
+  local label = s and s.adapter and s.adapter.label or nil
+  return label and { agent_label = label } or nil
+end
+
+local function render_range(events, first, last, lines, levels, marks, diff, opts)
   if last < first then return end
-  local out = render.render(vim.list_slice(events, first, last))
+  local out = render.render(vim.list_slice(events, first, last), opts)
   local lv = render.fold_levels(out.folds, #out.lines)
   local base = #lines
   vim.list_extend(lines, out.lines)
@@ -100,14 +105,15 @@ function View:stream_lines()
     -- the lines `render` puts between the turn and an answer appended to it (the `## Claude`
     -- header after a prompt): render the turn with an empty text appended and take what lies
     -- between the turn's own lines and the empty text's lines
+    local opts = render_opts(s)
     local turn = vim.list_slice(s.events, self.start, #s.events)
     turn[#turn + 1] = { kind = 'text', text = '' }
-    local with = render.render(turn).lines
-    local text_n = #render.render({ { kind = 'text', text = '' } }).lines
+    local with = render.render(turn, opts).lines
+    local text_n = #render.render({ { kind = 'text', text = '' } }, opts).lines
     self.header = vim.list_slice(with, #self.turn + 1, #with - text_n)
   end
   local lines = vim.list_slice(self.header)
-  local body = render.render({ { kind = 'text', text = s.streaming } }).lines
+  local body = render.render({ { kind = 'text', text = s.streaming } }, render_opts(s)).lines
   body[#body] = nil
   local mark = #body > 0 and #lines + 1 or nil
   return vim.list_extend(lines, body), mark
@@ -128,10 +134,11 @@ function View:sync_events()
   end
   self.seen = #events
   -- completed turns (rendered for the last time) then the current one
+  local opts = render_opts(self.s)
   local lines, levels, marks, diff = {}, {}, {}, { added = {}, removed = {}, commands = {}, ansi = {}, edits = {} }
-  render_range(events, self.start, start - 1, lines, levels, marks, diff)
+  render_range(events, self.start, start - 1, lines, levels, marks, diff, opts)
   local done = #lines
-  render_range(events, start, #events, lines, levels, marks, diff)
+  render_range(events, start, #events, lines, levels, marks, diff, opts)
   local below = vim.list_extend(vim.list_slice(self.stream), self.tail)
   local old = vim.list_extend(vim.list_slice(self.turn), below)
   local old_lv = vim.list_extend(vim.list_slice(self.turn_lv), zeros(#below))

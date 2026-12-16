@@ -79,18 +79,41 @@ local function rearm()
   if on_change_cb and not watching then ensure_watch(watch_dir or projects_dir()) end
 end
 
+-- Merge Claude's sessions with logged ACP sessions (agents/log.lua) and cached external ACP
+-- sessions (agents/acp/discover.lua), deduplicating by `agent_session_id`.
+local function merge_acp(claude_sessions, cb)
+  require('agent-ide.agents.log').scan(function(logged)
+    local out = vim.list_slice(claude_sessions or {})
+    local seen_sid = {}
+    for _, m in ipairs(logged) do
+      out[#out + 1] = m
+      if m.agent_session_id then seen_sid[m.agent .. ':' .. m.agent_session_id] = true end
+    end
+    local ok, discover = pcall(require, 'agent-ide.agents.acp.discover')
+    if ok and discover and discover.cached then
+      for _, m in ipairs(discover.cached()) do
+        if not seen_sid[m.agent .. ':' .. (m.agent_session_id or m.id)] then
+          out[#out + 1] = m
+        end
+      end
+    end
+    cb(out)
+  end)
+end
+
 ---@param cb fun(sessions: table[])
 ---@param projects_dir? string defaults to the `projects_dir` setting
 function M.scan(cb, dir)
   dir = dir or projects_dir()
-  if M.backend() ~= 'helper' then return lua_scan.scan(dir, cb) end
+  local function done(sessions) merge_acp(sessions, cb) end
+  if M.backend() ~= 'helper' then return lua_scan.scan(dir, done) end
   rearm()
   helper.request('scan', { projects_dir = dir }, function(err, result)
     if err then
       if err ~= 'stopped' then fail(err) end
-      return lua_scan.scan(dir, cb)
+      return lua_scan.scan(dir, done)
     end
-    cb(result.sessions or {})
+    done(result.sessions or {})
   end)
 end
 

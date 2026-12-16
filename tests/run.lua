@@ -58,7 +58,9 @@ local function filter_cases(case)
     -- prefs.json (the model last used, the legend toggle) is kept across restarts on purpose;
     -- between cases it would leak one case's choices into the next
     vim.fn.delete(xdg_root .. '/state/nvim/agent-ide/prefs.json')
+    vim.fn.delete(xdg_root .. '/state/nvim/agent-ide/acp_cache.json')
     if package.loaded['agent-ide.prefs'] then package.loaded['agent-ide.prefs']._reset() end
+    if package.loaded['agent-ide.agents.acp.cache'] then package.loaded['agent-ide.agents.acp.cache']._reset() end
     kill_keepers()
     local ok, e = pcall(test, ...)
     if not ok then error(tostring(e), 0) end

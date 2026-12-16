@@ -7,7 +7,7 @@ local M = {}
 local by_id, order = {}, {}
 local forgotten = {} -- id -> Session dropped by `forget` (reused when the id is opened again)
 local listeners, broken = {}, {} -- broken: listeners that raised (reported once)
-local last_quota
+local last_quota = {} -- agent -> windows (Claude kept under 'claude')
 
 ---Random UUID v4.
 ---@return string
@@ -40,16 +40,18 @@ function M._emit(s, what)
   end
 end
 
----Internal: store the latest quota windows.
-function M._set_quota(windows) last_quota = windows end
+---Internal: store the latest quota windows for `agent` (defaults to 'claude').
+function M._set_quota(windows, agent) last_quota[agent or 'claude'] = windows end
 
----@param opts { id?: string, cwd: string, path?: string, title?: string }
+---@param opts { id?: string, cwd: string, path?: string, title?: string, agent?: string, agent_session_id?: string, external?: boolean }
 ---@return table session
 function M.open(opts)
   local s = opts.id and by_id[opts.id]
   if s then
     s.path = s.path or opts.path
     s.title = s.title or opts.title
+    s.agent_session_id = s.agent_session_id or opts.agent_session_id
+    if opts.external ~= nil and s.external == nil then s.external = opts.external end
     return s
   end
   s = opts.id and forgotten[opts.id]
@@ -99,18 +101,22 @@ function M.off_change(fn)
   end
 end
 
+---@param agent? string defaults to 'claude'
 ---@return table|nil windows latest quota: name -> { utilization, resets_at }
-function M.quota() return last_quota end
+function M.quota(agent) return last_quota[agent or 'claude'] end
 
 ---Test only: stop every process, forget all sessions and listeners.
 function M._reset()
+  local keeper = package.loaded['agent-ide.keeper']
   for _, s in ipairs(order) do
     if s.proc then s.proc:stop(nil, true) end
+    if keeper then keeper.forget(s.id) end
   end
   by_id, order, listeners, broken, forgotten = {}, {}, {}, {}, {}
-  last_quota = nil
+  last_quota = {}
   require('agent-ide.session.commands')._reset()
   require('agent-ide.claude.models')._reset()
+  require('agent-ide.agents')._reset()
   require('agent-ide.ui.mode')._reset()
   object._reset_ids()
 end
