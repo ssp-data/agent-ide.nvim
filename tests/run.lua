@@ -61,6 +61,7 @@ local function filter_cases(case)
     -- between cases it would leak one case's choices into the next
     vim.fn.delete(xdg_root .. '/state/nvim/agent-ide/prefs.json')
     vim.fn.delete(xdg_root .. '/state/nvim/agent-ide/acp_cache.json')
+    vim.fn.delete(xdg_root .. '/state/nvim/agent-ide/sessions', 'rf')
     if package.loaded['agent-ide.prefs'] then package.loaded['agent-ide.prefs']._reset() end
     if package.loaded['agent-ide.agents.acp.cache'] then package.loaded['agent-ide.agents.acp.cache']._reset() end
     if package.loaded['agent-ide.agents.acp.discover'] then package.loaded['agent-ide.agents.acp.discover']._reset() end
