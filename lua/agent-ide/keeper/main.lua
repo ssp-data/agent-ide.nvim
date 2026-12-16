@@ -36,6 +36,10 @@ local protocol = vim.env.AGENT_IDE_KEEPER_PROTOCOL or 'claude'
 local agent_name = vim.env.AGENT_IDE_KEEPER_AGENT or 'claude'
 local agent_sid = vim.env.AGENT_IDE_KEEPER_AGENT_SID
 if agent_sid == '' then agent_sid = nil end
+-- Do not leak keeper control vars into the agent or shell commands it spawns
+uv.os_unsetenv('AGENT_IDE_KEEPER_PROTOCOL')
+uv.os_unsetenv('AGENT_IDE_KEEPER_AGENT')
+uv.os_unsetenv('AGENT_IDE_KEEPER_AGENT_SID')
 
 local done = false
 local log, dropped = {}, 0

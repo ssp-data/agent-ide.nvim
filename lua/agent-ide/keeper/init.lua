@@ -48,15 +48,12 @@ function M.start(opts, handlers)
   local argv = { vim.v.progpath, '--headless', '--clean', '-l', main, json, sock, id, opts.path or '', tostring(idle),
     opts.cwd or '', '--' }
   vim.list_extend(argv, opts.argv)
-  local env = opts.env and vim.deepcopy(opts.env) or nil
-  if opts.protocol or opts.agent or opts.agent_session_id then
-    env = env or vim.fn.environ()
-    if opts.protocol then env.AGENT_IDE_KEEPER_PROTOCOL = opts.protocol end
-    if opts.agent then env.AGENT_IDE_KEEPER_AGENT = opts.agent end
-    if opts.agent_session_id then env.AGENT_IDE_KEEPER_AGENT_SID = opts.agent_session_id end
-  end
+  local env = opts.env and vim.deepcopy(opts.env) or vim.fn.environ()
+  env.AGENT_IDE_KEEPER_PROTOCOL = opts.protocol or 'claude'
+  env.AGENT_IDE_KEEPER_AGENT = opts.agent or 'claude'
+  env.AGENT_IDE_KEEPER_AGENT_SID = opts.agent_session_id or ''
   local ok, err = pcall(vim.system, argv, { detach = true, stdin = false, stdout = false, stderr = false,
-    env = env, clear_env = env ~= nil })
+    env = env, clear_env = true })
   if not ok then return nil, tostring(err) end
   known[id] = {
     session_id = id, cwd = opts.cwd, path = opts.path, state = 'busy', attached = true, started = os.time(),
