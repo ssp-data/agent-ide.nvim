@@ -142,7 +142,16 @@ function M.attach(s, info, adapter, cb)
           end)
         elseif obj.method == 'session/set_config_option' then
           c:track_pending(obj.id, function(_, r)
-            if type(r) == 'table' then handle:_apply_settings(r, handle.plugin_mode) end
+            if type(r) == 'table' then
+              local parsed = handle:_apply_settings(r, handle.plugin_mode)
+              if parsed.model then s.model = parsed.model end
+              if parsed.mode then s.mode = parsed.mode end
+            end
+          end)
+        elseif obj.method == 'session/set_mode' then
+          local mode_id = type(obj.params) == 'table' and obj.params.modeId
+          c:track_pending(obj.id, function(err)
+            if not err and type(mode_id) == 'string' then s.mode = handle.plugin_mode(mode_id) end
           end)
         end
       elseif obj.method == nil and obj.id ~= nil then
@@ -177,13 +186,15 @@ function M.attach(s, info, adapter, cb)
         })
         c.suppress_auto_reply = true
         acp_adapter._wire_client(handle, c, s, sink, fs_scope)
-        -- Capture raw rpc id on permission asks so replayed answers can clear them
+        -- Capture raw rpc id during replay so replayed answers clear them; live asks use handle:_permission
         c:on_request('session/request_permission', function(params, respond, rpc_id)
           if not mine() then return respond(nil, { code = -32000, message = 'session gone' }) end
+          if not s.replaying then return handle:_permission(params, respond) end
           if type(params) ~= 'table' then return respond(nil, { code = -32602, message = 'invalid params' }) end
           handle.ask_n = handle.ask_n + 1
           local a = handle.translator:permission('p' .. handle.ask_n, params)
           handle.asks[a.request_id] = respond
+          handle.ask_tcs[a.request_id] = params.toolCall
           sink.action(a)
           local last = s.pending_permissions[#s.pending_permissions]
           if last and last.request_id == a.request_id then last._rpc_id = tostring(rpc_id) end

@@ -239,7 +239,7 @@ require('agent-ide').setup({
     skill_dirs = { '~/.claude/skills' },     -- Claude's skills (read only)
     project_dirs = true, -- also <project>/.claude/commands and /skills of the chat's project
   },
-  quota = { file = nil }, -- footer quota from a file another tool writes (see Footer); nil: off
+  quota = { file = nil, files = nil }, -- footer quota JSON per agent (`file` ending in `claude.json` also checks `<dir>/<agent>.json` beside it, or pass `files = { claude = ..., agy = ... }`); nil: off
   trash = { keep_days = nil }, -- deleted sessions (D) older than this are purged at setup; nil: kept until :AgentsTrash empty
   chat = { auto_slash = true, at_picker = true, prompt_label = true, ask_picker = 'float' }, -- `/` opens the command menu, `@` the file picker; the prompt's `↑ title · model` label; Claude's asks in the plugin's window ('float') or your `vim.ui.select` ('select')
   queue = { open = true, open_prompts = 5 }, -- the queue panel opens with every chat that has room for it (until you close it with `Q`); how many of the newest prompts in its timeline are open

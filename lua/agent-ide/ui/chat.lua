@@ -438,6 +438,7 @@ function M.open(s, project)
     or (type(qcfg) == 'table' and qcfg.open and require('agent-ide.ui.queue'))
   if queue then queue.follow(s) end
   require('agent-ide.ui.jump').touch(s.id)
+  require('agent-ide.status').refresh()
 end
 
 ---The chat buffers of `s` without a window: created when it has none (a review put into its

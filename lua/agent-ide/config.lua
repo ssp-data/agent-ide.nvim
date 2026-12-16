@@ -138,10 +138,12 @@ defaults = function()
     prompts = { library_dir = nil, saved_dir = nil, command_dirs = { '~/.claude/commands' },
       skill_dirs = { '~/.claude/skills', '~/.agents/skills', '~/.gemini/antigravity-cli/skills' },
       project_dirs = true },
-    -- footer quota: `file` (nil: off) is a JSON file another tool writes,
+    -- footer quota: `file` (nil: off) is a JSON file another tool writes (or a map per agent,
+    -- e.g. `{ claude = '...', agy = '...' }`; when `file` ends in `claude.json`, non-Claude
+    -- agents automatically check `<dir>/<agent>.json` beside it),
     -- { "limits": [ { "label", "percent" (fraction used), "resetsAt" } ], "updatedAt" }; when it is
     -- readable and fresh (30 min) the footer shows those limits instead of its own
-    quota = { file = nil },
+    quota = { file = nil, files = nil },
     -- deleted sessions (`D` in the drawer) stay in stdpath('data')/agent-ide/trash until
     -- `:AgentsTrash empty`; keep_days (nil: keep) purges older ones at setup
     trash = { keep_days = nil },

@@ -102,9 +102,12 @@ local function render(focus)
   local view = focus == false and S.win and api.nvim_win_call(S.win, vim.fn.winsaveview)
   if focus == false then focus = nil else focus = focus or (row and node_key(S.nodes[row])) end
   if type(focus) == 'string' then focus = { focus } end
-  vim.bo[S.buf].modifiable = true
-  api.nvim_buf_set_lines(S.buf, 0, -1, false, t.lines)
-  vim.bo[S.buf].modifiable = false
+  local prev = api.nvim_buf_get_lines(S.buf, 0, -1, false)
+  if not vim.deep_equal(prev, t.lines) then
+    vim.bo[S.buf].modifiable = true
+    api.nvim_buf_set_lines(S.buf, 0, -1, false, t.lines)
+    vim.bo[S.buf].modifiable = false
+  end
   S.nodes = t.nodes
   api.nvim_buf_clear_namespace(S.buf, ns, 0, -1)
   for _, h in ipairs(t.hl) do
@@ -295,6 +298,7 @@ local function pick_agent(p, cwd)
     end
     require('agent-ide.prefs').set('agent', choice.name)
     render()
+    require('agent-ide.status').refresh()
     new_session(p, cwd, choice.name)
   end)
 end
@@ -941,6 +945,7 @@ function M.new_with_agent(agent)
     if err then return notify(err) end
     require('agent-ide.prefs').set('agent', agent)
     render()
+    require('agent-ide.status').refresh()
     return new_session(p, p.cwd, agent)
   end
   pick_agent(p, p.cwd)

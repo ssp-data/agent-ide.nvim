@@ -233,12 +233,13 @@ function Handle:_apply_settings(r, plugin_mode)
   return parsed
 end
 
--- Commands that should still ask for confirmation even when the user switched to `auto` mid-turn.
+-- Commands that still ask for confirmation even in `auto` mode.
 local RISKY_CMD = {
   '%f[%a]sudo%f[%A]',
   '%f[%a]rm%s+%-[%a]*[rf]',
   '%f[%a]git%s+push%f[%A]',
   '%f[%a]git%s+reset%s+%-%-hard%f[%A]',
+  '%f[%a]git%s+clean%s+%-[%a]*f',
   '%f[%a]mkfs%f[%A]',
   '%f[%a]dd%s+if=',
   '%f[%a]chmod%s+%-R%f[%A]',
@@ -247,10 +248,14 @@ local RISKY_CMD = {
 }
 
 local SAFE_KINDS = { edit = true, read = true, search = true, think = true, fetch = true }
+local NAME_KIND = {
+  edit_file = 'edit', write_file = 'edit', multi_edit = 'edit',
+  read_file = 'read', list_dir = 'read', find_by_name = 'search', grep_search = 'search',
+  run_command = 'execute',
+}
 
 local function risky_command(tc)
   local raw = type(tc.rawInput) == 'table' and tc.rawInput or {}
-  if raw.BypassSandbox == true then return true end
   local cmd = str(raw.CommandLine) or str(raw.command) or str(tc.title) or ''
   for _, pat in ipairs(RISKY_CMD) do
     if cmd:find(pat) then return true end
@@ -258,31 +263,28 @@ local function risky_command(tc)
   return false
 end
 
--- ACP agents like `agy` snapshot the approval mode at `session/prompt` start, so raising the mode
--- mid-turn (`manual` -> `accept-edits` / `auto`) would still prompt for the rest of that turn.
--- Bridge only when mode was raised mid-turn; never override turns that already started in `auto`.
-function Handle:_midturn_auto_approve(tc)
-  if not self.turn or not self.turn_mode then return false end
+-- Auto-approve permission asks that match the session's active `accept-edits` or `auto` mode:
+-- ACP agents like `agy` snapshot mode at turn start (so mid-turn switches still prompt) and also
+-- prompt whenever a command retries outside the sandbox (`BypassSandbox`), even for safe commands.
+function Handle:_auto_approve(tc)
   local cur = self.s.mode
-  if not cur or cur == self.turn_mode then return false end
+  if cur ~= 'accept-edits' and cur ~= 'auto' then return false end
   tc = type(tc) == 'table' and tc or {}
-  local kind = str(tc.kind)
+  local kind = str(tc.kind) or NAME_KIND[str(tc.name) or '']
   if cur == 'accept-edits' then
     return kind == 'edit' or kind == 'read' or kind == 'search'
   end
-  if cur == 'auto' then
-    if SAFE_KINDS[kind] then return true end
-    if kind == 'execute' then return not risky_command(tc) end
-  end
+  if SAFE_KINDS[kind] then return true end
+  if kind == 'execute' then return not risky_command(tc) end
   return false
 end
 
 function Handle:_auto_approve_pending()
   local s = self.s
-  if not self.turn or #s.pending_permissions == 0 then return end
+  if #s.pending_permissions == 0 then return end
   local ids = {}
   for _, p in ipairs(s.pending_permissions) do
-    if self.asks[p.request_id] and self:_midturn_auto_approve(self.ask_tcs[p.request_id]) then
+    if self.asks[p.request_id] and self:_auto_approve(self.ask_tcs[p.request_id]) then
       ids[#ids + 1] = p.request_id
     end
   end
@@ -556,7 +558,7 @@ end
 
 function Handle:_permission(params, respond)
   if type(params) ~= 'table' then return respond(nil, { code = -32602, message = 'invalid params' }) end
-  if self:_midturn_auto_approve(params.toolCall) then
+  if self:_auto_approve(params.toolCall) then
     local opt = translate.pick_option(params.options, true)
     if opt ~= nil then
       return respond({ outcome = { outcome = 'selected', optionId = opt } })

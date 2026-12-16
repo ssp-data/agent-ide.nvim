@@ -422,11 +422,11 @@ T['mid-turn switch to auto approves open and subsequent safe asks, still asks on
     { expect = '"session/set_config_option"' }, { respond = { configOptions = auto_opts } },
     { expect = '"id":"a1"' },
     acp.tool_update('c1', 'completed', { content = { acp.text_content('clean') } }),
-    -- 2) Subsequent safe command in same turn: auto-approved without entering waiting
+    -- 2) Subsequent safe command in same turn (even with BypassSandbox = true): auto-approved without entering waiting
     acp.tool_call('c2', 'npm test', 'execute'),
     { request = { method = 'session/request_permission', params = {
       sessionId = 'agy-auto',
-      toolCall = { toolCallId = 'c2', name = 'run_command', kind = 'execute', title = 'npm test', rawInput = { CommandLine = 'npm test' } },
+      toolCall = { toolCallId = 'c2', name = 'run_command', kind = 'execute', title = 'npm test', rawInput = { CommandLine = 'npm test', BypassSandbox = true } },
       options = { { optionId = 'allow', name = 'Allow', kind = 'allow_once' }, { optionId = 'deny', name = 'Deny', kind = 'reject_once' } },
     } } },
     acp.tool_update('c2', 'completed', { content = { acp.text_content('pass') } }),
@@ -453,6 +453,40 @@ T['mid-turn switch to auto approves open and subsequent safe asks, still asks on
   eq(s.events[#s.events].text, 'done')
   local answers = vim.tbl_filter(function(m) return m.result and m.result.outcome end, acp.ins(lg))
   eq(vim.tbl_map(function(m) return m.result.outcome.optionId end, answers), { 'allow', 'allow', 'deny' })
+end
+
+T['per-agent quota.file reads sibling agy.json when focused on agy and never shows claude.json'] = function()
+  local claude_file = dir .. '/claude.json'
+  local agy_file = dir .. '/agy.json'
+  local now = 1797450300
+  vim.fn.writefile({ vim.json.encode({
+    id = 'claude', name = 'Claude Code', updatedAt = '2026-12-16T19:43:25+00:00',
+    limits = { { label = 'Session (5-hour)', percent = 0.05 }, { label = 'Weekly (7-day)', percent = 0.39 } },
+  }) }, claude_file)
+  vim.fn.writefile({ vim.json.encode({
+    id = 'agy', name = 'Gemini', updatedAt = '2026-12-16T19:43:27+00:00',
+    limits = { { label = 'Session (5-hour)', percent = 0.7148 }, { label = 'Weekly (7-day)', percent = 0.1787 } },
+  }) }, agy_file)
+  config.setup({ quota = { file = claude_file } })
+  eq(status._quota_file_path('claude'), claude_file)
+  eq(status._quota_file_path('agy'), agy_file)
+
+  local s_claude = session.open({ cwd = dir, agent = 'claude' })
+  local s_agy = session.open({ cwd = dir, agent = 'agy' })
+  status._src.now = function() return now end
+
+  -- Focused on Claude: shows 5% / 39%
+  status._src.current = function() return s_claude end
+  status.statusline()
+  assert(wait(function() return status.statusline():find('5%%', 1, true) ~= nil end, 3000))
+  eq(status.statusline():find('39%%', 1, true) ~= nil, true)
+
+  -- Switch focus to Agy: shows 71% / 18% from agy.json, NOT Claude's 5%
+  status._src.current = function() return s_agy end
+  status.statusline()
+  assert(wait(function() return status.statusline():find('71%%', 1, true) ~= nil end, 3000))
+  eq(status.statusline():find('18%%', 1, true) ~= nil, true)
+  eq(status.statusline():find('39%%', 1, true), nil)
 end
 
 return T
