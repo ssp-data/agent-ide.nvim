@@ -70,7 +70,7 @@ function M.attach(s, info, adapter, cb)
     local sink = s:_sink()
     local handle = setmetatable({
       s = s, sink = sink, translator = translate.new(), ready = false, waiting = {},
-      deferred = {}, asks = {}, ask_n = 0, config_ids = {}, label = adapter.label, cfg = adapter.cfg,
+      deferred = {}, asks = {}, ask_tcs = {}, ask_n = 0, config_ids = {}, label = adapter.label, cfg = adapter.cfg,
       plugin_mode = adapter.plugin_mode, wire_mode = adapter.wire_mode, in_flight_prompts = 0,
       sid = s.agent_session_id, keeper = true,
     }, acp_adapter._Handle)
@@ -105,12 +105,13 @@ function M.attach(s, info, adapter, cb)
             s.sent_before = true
             s:_set_state('busy')
           end
+          if handle.in_flight_prompts == 0 then handle.turn_mode = s.mode end
           handle.turn = true
           handle.in_flight_prompts = handle.in_flight_prompts + 1
           c:track_pending(obj.id, function(err, result)
             handle.in_flight_prompts = math.max(0, handle.in_flight_prompts - 1)
             if handle.in_flight_prompts > 0 then return end
-            handle.turn = false
+            handle.turn, handle.turn_mode = false, nil
             handle:_watch(true)
             if err and err.code == 'exit' then return end
             handle:_actions(handle.translator:result(err, result))

@@ -50,6 +50,16 @@ for _, agent in ipairs(agents_to_run) do
   io.stdout:write(('=== Real ACP check: %s ===\n'):format(agent))
   config.setup({ helper = { enabled = false }, keeper = { enabled = true, idle_minutes = 5 } })
 
+  -- 0. Pre-fetch models on an empty cache before any session starts (<leader>M on a brand-new session)
+  if agent == 'agy' then
+    local fetched_entry
+    require('agent-ide.agents.acp.models_fetch').fetch('agy', function(e) fetched_entry = e end)
+    check(agent .. ': models_fetch populates models & thought_levels before first session',
+      wait(function() return fetched_entry ~= nil end, 15000)
+        and type(fetched_entry.models) == 'table' and #fetched_entry.models > 0
+        and type(fetched_entry.default_thought_levels) == 'table' and #fetched_entry.default_thought_levels > 1)
+  end
+
   -- 1. Start session (under keeper), switch to cheapest model + low thinking, plain answer
   local s = session.open({ cwd = tmp, agent = agent })
   if agent == 'agy' then

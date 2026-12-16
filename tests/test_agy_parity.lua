@@ -344,4 +344,115 @@ T['ACP keeper: detach while running, refresh, reattach replays events and contin
   s2.proc:stop(nil, true)
 end
 
+T['<leader>M on a new uncached agy session fetches models, offers thought_level, and chains settings before prompt'] = function()
+  -- 1) One-off probe for models_fetch (no prompt)
+  local probe_cmd = acp.cmd(acp.flat(
+    { expect = '"initialize"' }, { respond = acp.init_result() },
+    { expect = '"session/new"' }, { respond = { sessionId = 'probe-1', configOptions = agy_config_options('gemini-4-neon', 'high', true) } }
+  ))
+  config.setup({
+    helper = { enabled = false }, keeper = { enabled = false },
+    agents = { agy = { kind = 'acp', cmd = probe_cmd, label = 'Antigravity', tag = 'agy', modes = { 'default', 'accept-edits', 'auto' }, default_mode = 'default' } },
+  })
+  local s = session.open({ cwd = dir, agent = 'agy' })
+  local prompts, picked = {}, nil
+  vim.ui.select = function(items, opts, cb)
+    prompts[#prompts + 1] = opts.prompt
+    if opts.prompt == 'Model' then cb(items[2]) else cb(items[1]) end -- gemini-4-hydrogen -> low
+  end
+  mode_ui.pick_model(s, function(v) picked = v end)
+  assert(wait(function() return picked ~= nil end, 5000))
+  eq(prompts, { 'Model', 'Thinking level (Gemini 4 Hydrogen)' })
+  eq(picked, 'gemini-4-hydrogen (low)')
+  eq(require('agent-ide.prefs').get_agent_model('agy'), 'gemini-4-hydrogen')
+  eq(require('agent-ide.prefs').get_thought_level('agy'), 'low')
+
+  -- 2) Set mode to auto before starting, then send: model -> thought_level -> mode MUST complete before session/prompt
+  local lg = agy_script(acp.flat(
+    { expect = '"initialize"' }, { respond = acp.init_result() },
+    { expect = '"session/new"' }, { respond = { sessionId = 'agy-seq', configOptions = agy_config_options('gemini-4-neon', 'high', true) } },
+    { expect = '"gemini-4-hydrogen"' }, { respond = { configOptions = agy_config_options('gemini-4-hydrogen', 'high', true) } },
+    { expect = '"low"' }, { respond = { configOptions = agy_config_options('gemini-4-hydrogen', 'low', true) } },
+    { expect = '"auto"' }, { respond = { configOptions = agy_config_options('gemini-4-hydrogen', 'low', true) } },
+    { expect = '"session/prompt"' }, acp.chunk('chained ok'), acp.end_turn()
+  ))
+  s.adapter = require('agent-ide.agents').get('agy')
+  s:set_mode('auto')
+  eq(s:send('go'), true)
+  assert(wait(function() return s.state == 'done' end, 5000))
+  eq({ s.model, s.thought_level, s.mode }, { 'gemini-4-hydrogen', 'low', 'auto' })
+  local ins = acp.ins(lg)
+  eq(vim.tbl_map(function(m) return m.method end, ins), {
+    'initialize', 'session/new', 'session/set_config_option', 'session/set_config_option', 'session/set_config_option', 'session/prompt',
+  })
+  eq(ins[3].params.configId, 'model')
+  eq(ins[4].params.configId, 'thought_level')
+  eq(ins[5].params.configId, 'mode')
+end
+
+T['active agent persists in prefs across folders and shows on + New session; config.default_agent pins it'] = function()
+  local agents = require('agent-ide.agents')
+  local prefs = require('agent-ide.prefs')
+  eq(agents.default(), 'claude')
+  prefs.set('agent', 'agy')
+  eq(agents.default(), 'agy')
+  local proj = { { key = dir, name = 'demo', root = dir, is_git = true, activity = 100, sessions = {} } }
+  local t = tree.build(proj, function() return 'parked' end, { [dir] = true }, 100, { open = '▾', closed = '▸', parked = '○' })
+  eq(t.lines[2], '    + New session · agy')
+  -- explicit config.default_agent pins it over prefs
+  config.setup({ default_agent = 'claude' })
+  eq(agents.default(), 'claude')
+end
+
+T['mid-turn switch to auto approves open and subsequent safe asks, still asks on risky commands'] = function()
+  local auto_opts = agy_config_options('gemini-4-neon', 'high', true)
+  auto_opts[3].currentValue = 'auto'
+  local lg = agy_script(acp.flat(
+    { expect = '"initialize"' }, { respond = acp.init_result() },
+    { expect = '"session/new"' }, { respond = { sessionId = 'agy-auto', configOptions = agy_config_options('gemini-4-neon', 'high', true) } },
+    { expect = '"session/prompt"' }, -- id = 3
+    -- 1) Initial ask in manual mode (emit without blocking so fake can answer set_config_option next)
+    acp.tool_call('c1', 'git status && git diff', 'execute'),
+    { emit = { jsonrpc = '2.0', id = 'a1', method = 'session/request_permission', params = {
+      sessionId = 'agy-auto',
+      toolCall = { toolCallId = 'c1', name = 'run_command', kind = 'execute', title = 'git status && git diff', rawInput = { CommandLine = 'git status && git diff' } },
+      options = { { optionId = 'allow', name = 'Allow', kind = 'allow_once' }, { optionId = 'deny', name = 'Deny', kind = 'reject_once' } },
+    } } },
+    -- User switches to auto mid-turn -> responds to set_config_option, plugin auto-approves c1!
+    { expect = '"session/set_config_option"' }, { respond = { configOptions = auto_opts } },
+    { expect = '"id":"a1"' },
+    acp.tool_update('c1', 'completed', { content = { acp.text_content('clean') } }),
+    -- 2) Subsequent safe command in same turn: auto-approved without entering waiting
+    acp.tool_call('c2', 'npm test', 'execute'),
+    { request = { method = 'session/request_permission', params = {
+      sessionId = 'agy-auto',
+      toolCall = { toolCallId = 'c2', name = 'run_command', kind = 'execute', title = 'npm test', rawInput = { CommandLine = 'npm test' } },
+      options = { { optionId = 'allow', name = 'Allow', kind = 'allow_once' }, { optionId = 'deny', name = 'Deny', kind = 'reject_once' } },
+    } } },
+    acp.tool_update('c2', 'completed', { content = { acp.text_content('pass') } }),
+    -- 3) Risky command in same turn: STILL asks the user
+    acp.tool_call('c3', 'rm -rf build', 'execute'),
+    { request = { method = 'session/request_permission', params = {
+      sessionId = 'agy-auto',
+      toolCall = { toolCallId = 'c3', name = 'run_command', kind = 'execute', title = 'rm -rf build', rawInput = { CommandLine = 'rm -rf build' } },
+      options = { { optionId = 'allow', name = 'Allow', kind = 'allow_once' }, { optionId = 'deny', name = 'Deny', kind = 'reject_once' } },
+    } } },
+    acp.tool_update('c3', 'failed', { rawOutput = 'denied' }),
+    acp.chunk('done'), { respond = { stopReason = 'end_turn' }, to = 3 }
+  ))
+  local s = session.open({ cwd = dir, agent = 'agy' })
+  s:send('check repo')
+  -- Wait for c1 permission ask in manual mode
+  assert(wait(function() return s.state == 'waiting' and #s.pending_permissions == 1 end, 5000))
+  eq(s.pending_permissions[1].description, 'git status && git diff')
+  -- Switch to auto mid-turn: c1 and c2 auto-approve; c3 (rm -rf) still stops and asks!
+  s:set_mode('auto')
+  assert(wait(function() return s.state == 'waiting' and #s.pending_permissions == 1 and s.pending_permissions[1].description == 'rm -rf build' end, 5000))
+  eq(s:answer(s.pending_permissions[1].request_id, false), true)
+  assert(wait(function() return s.state == 'done' end, 5000))
+  eq(s.events[#s.events].text, 'done')
+  local answers = vim.tbl_filter(function(m) return m.result and m.result.outcome end, acp.ins(lg))
+  eq(vim.tbl_map(function(m) return m.result.outcome.optionId end, answers), { 'allow', 'allow', 'deny' })
+end
+
 return T

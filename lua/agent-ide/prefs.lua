@@ -1,12 +1,13 @@
 -- Small preferences the plugin remembers across restarts, in stdpath('state')/agent-ide/prefs.json:
--- { "version": 1, "model": <Claude's model last used>, "models": { "<agent>": "<model>" },
---   "thought_levels": { "<agent>": "<level>" }, "legend": <true|false>, "timeline": <true|false> }.
+-- { "version": 1, "agent": <agent last chosen>, "model": <Claude's model last used>,
+--   "models": { "<agent>": "<model>" }, "thought_levels": { "<agent>": "<level>" },
+--   "legend": <true|false>, "timeline": <true|false> }.
 -- Read once at setup; written atomically (util/jsonfile.lua) when a value changes.
 local jsonfile = require('agent-ide.util.jsonfile')
 
 local M = {}
 
-local KEYS = { model = 'string', legend = 'boolean', timeline = 'boolean' }
+local KEYS = { agent = 'string', model = 'string', legend = 'boolean', timeline = 'boolean' }
 local MAPS = { models = true, thought_levels = true }
 
 local values = {} ---@type table<string, any>
@@ -50,7 +51,7 @@ function M.load()
   loaded = true
 end
 
----@param name 'model'|'legend'|'timeline'
+---@param name 'agent'|'model'|'legend'|'timeline'
 ---@return any
 function M.get(name)
   if not loaded then M.load() end
@@ -58,7 +59,7 @@ function M.get(name)
 end
 
 ---Remember `value` for `name` (nil forgets it); written only when it changed.
----@param name 'model'|'legend'|'timeline'
+---@param name 'agent'|'model'|'legend'|'timeline'
 ---@param value any
 function M.set(name, value)
   if not loaded then M.load() end

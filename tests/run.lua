@@ -65,6 +65,7 @@ local function filter_cases(case)
     if package.loaded['agent-ide.prefs'] then package.loaded['agent-ide.prefs']._reset() end
     if package.loaded['agent-ide.agents.acp.cache'] then package.loaded['agent-ide.agents.acp.cache']._reset() end
     if package.loaded['agent-ide.agents.acp.discover'] then package.loaded['agent-ide.agents.acp.discover']._reset() end
+    if package.loaded['agent-ide.agents.acp.models_fetch'] then package.loaded['agent-ide.agents.acp.models_fetch']._reset() end
     if package.loaded['agent-ide.agents.quota'] then package.loaded['agent-ide.agents.quota']._reset() end
     kill_keepers()
     local ok, e = pcall(test, ...)

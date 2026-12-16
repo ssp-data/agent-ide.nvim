@@ -52,6 +52,11 @@ function M.record(agent, info)
       changed = true
     end
   end
+  if type(info.thought_levels) == 'table' and #info.thought_levels > 1
+    and not vim.deep_equal(e.default_thought_levels, info.thought_levels) then
+    e.default_thought_levels = vim.deepcopy(info.thought_levels)
+    changed = true
+  end
   if changed then
     cache[agent] = e
     vim.schedule(save)
@@ -59,16 +64,17 @@ function M.record(agent, info)
 end
 
 ---Known thought_level options for `(agent, model)`: list of `{ value, name }`, false if known
----not to support thinking levels, or nil if unknown.
+---not to support thinking levels, or the agent's last seen options if `model` wasn't visited yet.
 ---@param agent string
 ---@param model string|nil
 ---@return table[]|false|nil
 function M.thought_levels(agent, model)
   ensure()
   local e = cache[agent]
-  local map = e and e.thought_levels_by_model
-  if type(map) ~= 'table' or not model then return nil end
-  return map[model]
+  if type(e) ~= 'table' then return nil end
+  local map = e.thought_levels_by_model
+  if type(map) == 'table' and model and map[model] ~= nil then return map[model] end
+  return type(e.default_thought_levels) == 'table' and e.default_thought_levels or nil
 end
 
 ---Test only: forget in-memory cache.

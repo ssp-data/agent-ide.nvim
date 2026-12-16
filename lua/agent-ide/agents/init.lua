@@ -26,11 +26,17 @@ function M.get(name)
   return acp[name]
 end
 
----The agent new sessions start with (`config.default_agent`, else `claude`).
+---The agent new sessions start with (`config.default_agent` when pinned, else the last agent
+---chosen with `<leader>A` / `:AgentsNew` in `prefs.json`, else `claude`).
 ---@return string
 function M.default()
-  local _, d = cfg()
-  return type(d) == 'string' and d ~= '' and d or 'claude'
+  local all, d = cfg()
+  if type(d) == 'string' and d ~= '' then return d end
+  local saved = require('agent-ide.prefs').get('agent')
+  if type(saved) == 'string' and saved ~= '' and (saved == 'claude' or type(all[saved]) == 'table') then
+    return saved
+  end
+  return 'claude'
 end
 
 ---Every configured agent name: `claude` first, the others sorted (`agy` right after `claude`).

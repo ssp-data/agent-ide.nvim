@@ -115,6 +115,7 @@ function Handle:_watch(stop)
 end
 
 function Handle:_prompt(text)
+  if self.in_flight_prompts == 0 then self.turn_mode = self.s.mode end
   self.turn, self.stalled = true, false
   self.in_flight_prompts = self.in_flight_prompts + 1
   self:_watch()
@@ -128,7 +129,7 @@ function Handle:_prompt(text)
     function(err, result)
       self.in_flight_prompts = math.max(0, self.in_flight_prompts - 1)
       if self.in_flight_prompts > 0 then return end -- earlier prompt of an `ask_question` pair resolved first
-      self.turn = false
+      self.turn, self.turn_mode = false, nil
       self:_watch(true)
       if err and err.code == 'exit' then return end
       self:_actions(self.translator:result(err, result))
@@ -149,6 +150,7 @@ function Handle:interrupt()
   for id, respond in pairs(self.asks) do
     respond({ outcome = { outcome = 'cancelled' } })
     self.asks[id] = nil
+    self.ask_tcs[id] = nil
   end
   return self.client:notify('session/cancel', { sessionId = self.sid })
 end
@@ -169,6 +171,7 @@ function Handle:answer(p, allow, opts)
   local respond = self.asks[p.request_id]
   if not respond then return false end
   self.asks[p.request_id] = nil
+  self.ask_tcs[p.request_id] = nil
   local option = opts.option_id or translate.pick_option(p.options, allow)
   if option == nil then
     respond({ outcome = { outcome = 'cancelled' } })
@@ -230,17 +233,79 @@ function Handle:_apply_settings(r, plugin_mode)
   return parsed
 end
 
-function Handle:set_mode(mode)
+-- Commands that should still ask for confirmation even when the user switched to `auto` mid-turn.
+local RISKY_CMD = {
+  '%f[%a]sudo%f[%A]',
+  '%f[%a]rm%s+%-[%a]*[rf]',
+  '%f[%a]git%s+push%f[%A]',
+  '%f[%a]git%s+reset%s+%-%-hard%f[%A]',
+  '%f[%a]mkfs%f[%A]',
+  '%f[%a]dd%s+if=',
+  '%f[%a]chmod%s+%-R%f[%A]',
+  '%f[%a]chown%s+%-R%f[%A]',
+  '>%s*/dev/',
+}
+
+local SAFE_KINDS = { edit = true, read = true, search = true, think = true, fetch = true }
+
+local function risky_command(tc)
+  local raw = type(tc.rawInput) == 'table' and tc.rawInput or {}
+  if raw.BypassSandbox == true then return true end
+  local cmd = str(raw.CommandLine) or str(raw.command) or str(tc.title) or ''
+  for _, pat in ipairs(RISKY_CMD) do
+    if cmd:find(pat) then return true end
+  end
+  return false
+end
+
+-- ACP agents like `agy` snapshot the approval mode at `session/prompt` start, so raising the mode
+-- mid-turn (`manual` -> `accept-edits` / `auto`) would still prompt for the rest of that turn.
+-- Bridge only when mode was raised mid-turn; never override turns that already started in `auto`.
+function Handle:_midturn_auto_approve(tc)
+  if not self.turn or not self.turn_mode then return false end
+  local cur = self.s.mode
+  if not cur or cur == self.turn_mode then return false end
+  tc = type(tc) == 'table' and tc or {}
+  local kind = str(tc.kind)
+  if cur == 'accept-edits' then
+    return kind == 'edit' or kind == 'read' or kind == 'search'
+  end
+  if cur == 'auto' then
+    if SAFE_KINDS[kind] then return true end
+    if kind == 'execute' then return not risky_command(tc) end
+  end
+  return false
+end
+
+function Handle:_auto_approve_pending()
+  local s = self.s
+  if not self.turn or #s.pending_permissions == 0 then return end
+  local ids = {}
+  for _, p in ipairs(s.pending_permissions) do
+    if self.asks[p.request_id] and self:_midturn_auto_approve(self.ask_tcs[p.request_id]) then
+      ids[#ids + 1] = p.request_id
+    end
+  end
+  for _, id in ipairs(ids) do s:answer(id, true) end
+end
+
+function Handle:set_mode(mode, cb)
   if not self:alive() then return false end
   if not self.ready then
-    self.deferred[#self.deferred + 1] = { op = 'set_mode', value = mode }
+    self.deferred[#self.deferred + 1] = { op = 'set_mode', value = mode, extra = cb }
     return true
   end
   local wire = self.wire_mode(mode)
   local function done(err, r)
-    if err then return self:_refuse('mode', 'mode_requested', self.plugin_mode(wire), err) end
+    if err then
+      self:_refuse('mode', 'mode_requested', self.plugin_mode(wire), err)
+      if cb then cb(err) end
+      return
+    end
     if type(r) == 'table' and r.configOptions then self:_apply_settings(r, self.plugin_mode) end
     self.sink.action({ type = 'status', mode = wire })
+    self:_auto_approve_pending()
+    if cb then cb(nil) end
   end
   if self.config_ids.mode then
     return self.client:request('session/set_config_option', { sessionId = self.sid, configId = self.config_ids.mode, value = wire }, done)
@@ -318,6 +383,35 @@ function Handle:_fail(what, err)
   self.client:stop(nil, true)
 end
 
+local SETTING_ORDER = { set_model = 1, set_thought_level = 2, set_mode = 3 }
+
+-- Deduplicate repeated pre-start settings (keeping the last value per op) and order them so
+-- model switches happen before thought_level and mode, and all finish before the first prompt.
+local function order_deferred(list_in)
+  local last_idx = {}
+  for i, d in ipairs(list_in) do
+    if SETTING_ORDER[d.op] then last_idx[d.op] = i end
+  end
+  local out = {}
+  for i, d in ipairs(list_in) do
+    if not SETTING_ORDER[d.op] or last_idx[d.op] == i then out[#out + 1] = { d = d, i = i } end
+  end
+  table.sort(out, function(a, b)
+    local oa, ob = SETTING_ORDER[a.d.op] or 9, SETTING_ORDER[b.d.op] or 9
+    if oa ~= ob then return oa < ob end
+    return a.i < b.i
+  end)
+  return vim.tbl_map(function(x) return x.d end, out)
+end
+
+local function has_thought_level(s, level)
+  if not (s.capabilities and s.capabilities.thought_level) or type(s.thought_levels) ~= 'table' then return false end
+  for _, o in ipairs(s.thought_levels) do
+    if o.value == level then return true end
+  end
+  return false
+end
+
 function Handle:_ready(r, loaded)
   local s = self.s
   r = type(r) == 'table' and r or {}
@@ -339,22 +433,52 @@ function Handle:_ready(r, loaded)
   -- Apply remembered model/thought_level for brand-new sessions if different from agent default
   local deferred, waiting = self.deferred, self.waiting
   self.deferred, self.waiting = {}, {}
-  local has_model_req = false
+  local has_model_req, has_thought_req = false, false
   for _, d in ipairs(deferred) do
-    if d.op == 'set_model' then has_model_req = true end
+    if d.op == 'set_model' then has_model_req = true
+    elseif d.op == 'set_thought_level' then has_thought_req = true end
   end
-  if not loaded and not has_model_req then
-    local want_m = require('agent-ide.prefs').start_model(s)
-    if want_m and want_m ~= parsed.model and s.capabilities.models then
-      table.insert(deferred, 1, { op = 'set_model', value = want_m })
+  if not loaded then
+    if not has_model_req then
+      local want_m = require('agent-ide.prefs').start_model(s)
+      if want_m and want_m ~= parsed.model and s.capabilities.models then
+        table.insert(deferred, 1, { op = 'set_model', value = want_m })
+      end
     end
-    local want_t = require('agent-ide.prefs').get_thought_level(s.agent)
-    if want_t and want_t ~= parsed.thought_level and s.capabilities.thought_level then
-      deferred[#deferred + 1] = { op = 'set_thought_level', value = want_t }
+    if not has_thought_req then
+      local want_t = require('agent-ide.prefs').get_thought_level(s.agent)
+      if want_t and want_t ~= parsed.thought_level then
+        deferred[#deferred + 1] = { op = 'set_thought_level', value = want_t, auto = true }
+      end
     end
   end
-  for _, d in ipairs(deferred) do self:send_setting(d) end
-  for _, text in ipairs(waiting) do self:_prompt(text) end
+  local queue = order_deferred(deferred)
+  local function run_next(i)
+    if not self:alive() then return end
+    local d = queue[i]
+    if not d then
+      for _, text in ipairs(waiting) do self:_prompt(text) end
+      return
+    end
+    if d.op == 'set_thought_level' and not has_thought_level(s, d.value) then
+      if s.thought_level_requested == d.value then
+        s.thought_level_requested = nil
+        s:_emit('meta')
+      end
+      return run_next(i + 1)
+    end
+    local user_cb = type(d.extra) == 'function' and d.extra or nil
+    local sent = self:send_setting({
+      op = d.op,
+      value = d.value,
+      extra = function(err, res)
+        if user_cb then pcall(user_cb, err, res) end
+        run_next(i + 1)
+      end,
+    })
+    if not sent then run_next(i + 1) end
+  end
+  run_next(1)
 end
 
 function Handle:_fresh_session(why)
@@ -432,9 +556,16 @@ end
 
 function Handle:_permission(params, respond)
   if type(params) ~= 'table' then return respond(nil, { code = -32602, message = 'invalid params' }) end
+  if self:_midturn_auto_approve(params.toolCall) then
+    local opt = translate.pick_option(params.options, true)
+    if opt ~= nil then
+      return respond({ outcome = { outcome = 'selected', optionId = opt } })
+    end
+  end
   self.ask_n = self.ask_n + 1
   local a = self.translator:permission('p' .. self.ask_n, params)
   self.asks[a.request_id] = respond
+  self.ask_tcs[a.request_id] = params.toolCall
   self.sink.action(a)
 end
 
@@ -507,7 +638,7 @@ function M.new(name, cfg)
     local fs_scope = cfg.fs == nil and 'cwd' or cfg.fs
     local handle = setmetatable({
       s = s, sink = sink, translator = translate.new(), ready = false, waiting = {},
-      deferred = {}, asks = {}, ask_n = 0, config_ids = {}, label = A.label, cfg = cfg,
+      deferred = {}, asks = {}, ask_tcs = {}, ask_n = 0, config_ids = {}, label = A.label, cfg = cfg,
       plugin_mode = A.plugin_mode, wire_mode = A.wire_mode, in_flight_prompts = 0,
     }, Handle)
     local function mine() return s.proc == handle end

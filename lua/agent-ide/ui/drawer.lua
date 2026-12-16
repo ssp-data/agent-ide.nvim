@@ -271,9 +271,11 @@ local function new_session(p, cwd, agent)
   require('agent-ide.ui.chat').open(s, p)
 end
 
--- Pick a configured agent (`<leader>A` or `:AgentsNew`) and start a session in project `p`.
+-- Pick a configured agent (`<leader>A` or `:AgentsNew`), remember it for future new sessions
+-- and folders (`A` / `+ New session`), and start a session in project `p`.
 local function pick_agent(p, cwd)
   local agents = require('agent-ide.agents')
+  local current = agents.default()
   local items = {}
   for _, name in ipairs(agents.names()) do
     local avail, cmd = agents.available(name)
@@ -282,14 +284,17 @@ local function pick_agent(p, cwd)
   vim.ui.select(items, {
     prompt = 'New session with agent',
     format_item = function(it)
+      local mark = it.name == current and '● ' or '  '
       local base = it.label == it.name and it.name or (it.label .. ' (' .. it.name .. ')')
-      return it.avail and base or (base .. ' [unavailable: ' .. tostring(it.cmd or '?') .. ']')
+      return mark .. (it.avail and base or (base .. ' [unavailable: ' .. tostring(it.cmd or '?') .. ']'))
     end,
   }, function(choice)
     if not choice then return end
     if not choice.avail then
       return notify(('agent "%s" is not available (%s not on PATH)'):format(choice.name, tostring(choice.cmd or '?')))
     end
+    require('agent-ide.prefs').set('agent', choice.name)
+    render()
     new_session(p, cwd, choice.name)
   end)
 end
@@ -934,6 +939,8 @@ function M.new_with_agent(agent)
   if agent then
     local _, err = require('agent-ide.agents').get(agent)
     if err then return notify(err) end
+    require('agent-ide.prefs').set('agent', agent)
+    render()
     return new_session(p, p.cwd, agent)
   end
   pick_agent(p, p.cwd)

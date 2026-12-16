@@ -163,7 +163,7 @@ require('agent-ide').setup({
       quota_cmd = { 'agy', 'usage', '--json' },
     },
   },
-  default_agent = 'claude', -- set 'agy' so `+ New session` and `A` start Antigravity sessions
+  default_agent = nil, -- nil: remembers the last agent chosen with `<leader>A` / `:AgentsNew` (starts as 'claude'); set 'agy' or 'claude' to pin it
   tcd = true, -- opening a session sets the tab's working directory to its project
   scope = 'all', -- 'project': start with only the repository of Neovim's working directory (see Project scope)
   -- each key option is a key, a list of keys, or false (no mapping); keys = false turns off all of

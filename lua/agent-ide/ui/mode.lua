@@ -136,6 +136,7 @@ end
 -- Model & Thinking Level Picker -------------------------------------------------------------
 
 M._wait_ms = 1500
+M._acp_wait_ms = 10000
 local refreshed = false
 
 local function claude_models() return require('agent-ide.claude.models') end
@@ -232,8 +233,10 @@ local function pick_thought_level(s, model_name, levels, cur_level, origin_win, 
     prompt = ('Thinking level (%s)'):format(model_name or model_val),
     format_item = function(it) return (it.value == cur_level and '● ' or '  ') .. one_line(it.name) end,
   }, function(choice)
-    if choice and s:set_thought_level(choice.value) and on_pick then
-      on_pick(model_val .. ' (' .. choice.value .. ')')
+    if not choice then return end
+    if s:set_thought_level(choice.value) then
+      if not s:_alive() then require('agent-ide.prefs').set_thought_level(s.agent, choice.value) end
+      if on_pick then on_pick(model_val .. ' (' .. choice.value .. ')') end
     end
   end)
 end
@@ -269,6 +272,7 @@ local function open_picker(s, on_pick)
       if not ok and on_pick then on_pick(choice.value) end
     else
       if not s:set_model(choice.value) then return end
+      require('agent-ide.prefs').set_agent_model(s.agent, choice.value)
       local cached = require('agent-ide.agents.acp.cache').thought_levels(s.agent, choice.value)
       if type(cached) == 'table' and #cached > 1 then
         pick_thought_level(s, choice.name, cached, s.thought_level, win, buf, tick, on_pick, choice.value)
@@ -287,7 +291,23 @@ function M.pick_model(s, on_pick)
     if s:_alive() and s.capabilities and not s.capabilities.models then
       return notify(('%s does not offer model switching through ACP'):format(label_of(s)))
     end
-    return open_picker(s, on_pick)
+    local items = M.items(s)
+    if #items > 0 then return open_picker(s, on_pick) end
+    -- Cache empty on a new/parked ACP session: fetch once in the background without blocking typing
+    local buf, win = vim.api.nvim_get_current_buf(), vim.api.nvim_get_current_win()
+    local tick, opened = vim.b[buf].changedtick, false
+    local function open()
+      if opened then return end
+      opened = true
+      local m = vim.api.nvim_get_mode()
+      if m.mode ~= 'n' or m.blocking then return end
+      if vim.api.nvim_get_current_win() ~= win or not vim.api.nvim_buf_is_valid(buf) or vim.b[buf].changedtick ~= tick then return end
+      open_picker(s, on_pick)
+    end
+    notify(('loading %s models…'):format(label_of(s)))
+    require('agent-ide.agents.acp.models_fetch').fetch(s.agent, function() open() end)
+    vim.defer_fn(open, M._acp_wait_ms)
+    return
   end
   local fetch = require('agent-ide.claude.models_fetch')
   local cfg = claude_cfg().models
@@ -353,6 +373,10 @@ function M.labels(s)
     model = model .. '→' .. (M.model_name(s, s.model_requested) or s.model_requested)
   end
   local tl = s.thought_level_requested or s.thought_level
+  if not tl and not is_claude(s) and not s:_alive() then
+    local cached_tl = require('agent-ide.agents.acp.cache').thought_levels(s.agent, shown)
+    if cached_tl ~= false then tl = require('agent-ide.prefs').get_thought_level(s.agent) end
+  end
   if not is_claude(s) and tl and tl ~= '' then
     if s.thought_level_requested and s.thought_level and s.thought_level_requested ~= s.thought_level then
       model = model .. ' (' .. s.thought_level .. '→' .. s.thought_level_requested .. ')'

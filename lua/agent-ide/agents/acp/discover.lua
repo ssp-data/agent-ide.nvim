@@ -180,6 +180,10 @@ function M.load_external(s, adapter, cb)
         if parsed.modes then s.modes = parsed.modes; s.capabilities.modes = true end
         if parsed.models then s.models = parsed.models; s.capabilities.models = true end
         if parsed.config_options then s.config_options = parsed.config_options end
+        require('agent-ide.agents.acp.cache').record(s.agent, {
+          models = parsed.models, modes = parsed.modes,
+          model = parsed.model, thought_levels = parsed.thought_levels,
+        })
       end
       if meta.title and (not s.title or s.title == '(untitled)') then s.title = meta.title end
       if meta.context_tokens then s.context_tokens = meta.context_tokens end

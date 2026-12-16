@@ -39,7 +39,9 @@ defaults = function()
         quota_cmd = { 'agy', 'usage', '--json' },
       },
     },
-    default_agent = 'claude',
+    -- nil: remember the last agent chosen with <leader>A / :AgentsNew (starts as 'claude');
+    -- set to 'claude' or 'agy' to pin it
+    default_agent = nil,
     tcd = true,
     -- 'all' (every project) or 'project' (the git repository of Neovim's working directory):
     -- what the drawer, search, <leader>an and the footer show at start; `:Agents all|project`
