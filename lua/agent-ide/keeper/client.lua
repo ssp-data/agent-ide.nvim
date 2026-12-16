@@ -28,6 +28,22 @@ function Client:send(obj)
   return self:_op({ op = 'send', line = text })
 end
 
+---Write one pre-encoded JSON line to the keeper's process (ACP JSON-RPC).
+---@param text string
+---@return boolean
+function Client:send_line(text)
+  if self.exited or self.closed then return false end
+  return self:_op({ op = 'send', line = text })
+end
+
+---Update metadata fields kept in the keeper's json file (e.g. `agent_session_id`).
+---@param fields table
+---@return boolean
+function Client:set_meta(fields)
+  if self.exited or self.closed then return false end
+  return self:_op({ op = 'meta', fields = fields })
+end
+
 function Client:_op(msg)
   local line = vim.json.encode(msg) .. '\n'
   if not self.attached then

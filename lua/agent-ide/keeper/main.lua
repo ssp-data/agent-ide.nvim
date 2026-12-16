@@ -32,19 +32,30 @@ if not json_path or not sock_path or not session_id or #argv == 0 then
 end
 if transcript == '' then transcript = nil end
 
+local protocol = vim.env.AGENT_IDE_KEEPER_PROTOCOL or 'claude'
+local agent_name = vim.env.AGENT_IDE_KEEPER_AGENT or 'claude'
+local agent_sid = vim.env.AGENT_IDE_KEEPER_AGENT_SID
+if agent_sid == '' then agent_sid = nil end
+-- Do not leak keeper control vars into the agent or shell commands it spawns
+uv.os_unsetenv('AGENT_IDE_KEEPER_PROTOCOL')
+uv.os_unsetenv('AGENT_IDE_KEEPER_AGENT')
+uv.os_unsetenv('AGENT_IDE_KEEPER_AGENT_SID')
+
 local done = false
 local log, dropped = {}, 0
-local st = kstate.new()
+local st = kstate.new(protocol)
 local client ---@type table|nil { pipe, splitter }
 local queue = {} ---@type string[] prompts handed over, sent at the end of a turn while nobody is attached
 local proc, exited, stdin_closed = nil, false, false
-local exit_msg ---@type table|nil kept for a client that attaches after Claude ended
+local exit_msg ---@type table|nil kept for a client that attaches after the agent ended
 local err_chunks, err_len = {}, 0
 local idle_timer
+local k_req_n = 0
 
 local info = {
   version = 1, session_id = session_id, cwd = cwd, path = transcript, keeper_pid = uv.os_getpid(),
   claude_pid = nil, started = os.time(), offset = 0, state = 'idle', attached = false, queued = 0, updated = os.time(),
+  protocol = protocol, agent = agent_name, agent_session_id = agent_sid,
 }
 if transcript then
   local s = uv.fs_stat(transcript)
@@ -103,6 +114,17 @@ end
 -- A turn ended while nobody is attached: the next handed-over prompt goes out.
 local function next_queued()
   if client or #queue == 0 or exited then return end
+  if protocol == 'acp' then
+    if not info.agent_session_id then return end
+    local text = table.remove(queue, 1)
+    k_req_n = k_req_n + 1
+    send_to_claude(vim.json.encode({
+      jsonrpc = '2.0', id = 'k' .. k_req_n, method = 'session/prompt',
+      params = { sessionId = info.agent_session_id, prompt = { { type = 'text', text = text } } },
+    }))
+    write_info()
+    return
+  end
   local text = table.remove(queue, 1)
   send_to_claude(vim.json.encode({ type = 'user', message = { role = 'user', content = text } }))
   write_info()
@@ -114,7 +136,7 @@ local function on_claude_line(line)
   local changed = kstate.step(st, 'out', line)
   to_client({ op = 'line', dir = 'out', line = line })
   if changed then write_info() end
-  if kstate.ends_turn(line) then
+  if kstate.ends_turn(line, st) then
     vim.schedule(next_queued)
     arm_idle()
   end
@@ -157,6 +179,11 @@ local function on_message(c, line)
     send_to_claude(msg.line)
   elseif msg.op == 'queue' and type(msg.items) == 'table' then
     queue = vim.tbl_filter(function(t) return type(t) == 'string' end, msg.items)
+    write_info()
+  elseif msg.op == 'meta' and type(msg.fields) == 'table' then
+    for _, k in ipairs({ 'agent_session_id', 'agent', 'path' }) do
+      if type(msg.fields[k]) == 'string' and msg.fields[k] ~= '' then info[k] = msg.fields[k] end
+    end
     write_info()
   elseif msg.op == 'stop' then
     stop_claude(msg.now == true)

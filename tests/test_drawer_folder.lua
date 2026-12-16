@@ -136,7 +136,7 @@ T['A: the listed folders offered, the picked one gets a project and a new sessio
   end)()]]
   eq(child.lua_get(float), { 'fresh  ' .. tmp .. '/fresh  git root' })
   -- the cursor moves: it closes
-  child.type_keys('G')
+  child.type_keys('j')
   wait_for(function() return child.lua_get(float) == vim.NIL end, 'float closed')
 end
 

@@ -102,9 +102,12 @@ local function render(focus)
   local view = focus == false and S.win and api.nvim_win_call(S.win, vim.fn.winsaveview)
   if focus == false then focus = nil else focus = focus or (row and node_key(S.nodes[row])) end
   if type(focus) == 'string' then focus = { focus } end
-  vim.bo[S.buf].modifiable = true
-  api.nvim_buf_set_lines(S.buf, 0, -1, false, t.lines)
-  vim.bo[S.buf].modifiable = false
+  local prev = api.nvim_buf_get_lines(S.buf, 0, -1, false)
+  if not vim.deep_equal(prev, t.lines) then
+    vim.bo[S.buf].modifiable = true
+    api.nvim_buf_set_lines(S.buf, 0, -1, false, t.lines)
+    vim.bo[S.buf].modifiable = false
+  end
   S.nodes = t.nodes
   api.nvim_buf_clear_namespace(S.buf, ns, 0, -1)
   for _, h in ipairs(t.hl) do
@@ -243,16 +246,23 @@ local function toggle_node(node)
   end
 end
 
--- "+ New session" of project `p`, in `dir` (default: the project's folder).
-local function new_session(p, cwd)
+-- "+ New session" of project `p`, in `dir` (default: the project's folder), with `agent`
+-- (default: `agents.default()`).
+local function new_session(p, cwd, agent)
+  local agents = require('agent-ide.agents')
+  agent = agent or agents.default()
+  local ok_avail, cmd = agents.available(agent)
+  if not ok_avail then
+    return notify(('agent "%s" is not available (%s not on PATH)'):format(agent, tostring(cmd or 'no command')))
+  end
   local dir = cwd or p.root or p.key
   -- only an absolute key is a folder: a project without cwd is keyed by a bare directory name
   if dir:sub(1, 1) ~= '/' or vim.fn.isdirectory(dir) ~= 1 then return notify('project folder not found: ' .. dir) end
-  -- an unsent new session of the project comes back with its draft; a count: a separate one
-  local s = vim.v.count == 0 and model.unsent_new(p.key) or nil
+  -- an unsent new session of the project (same agent) comes back with its draft; a count: a separate one
+  local s = vim.v.count == 0 and model.unsent_new(p.key, agent) or nil
   if s and cwd and s.cwd ~= cwd then s = nil end -- `A` into another folder of the project
   if not s then
-    s = session.open({ cwd = dir })
+    s = session.open({ cwd = dir, agent = agent })
     model.add_unsaved(s.id, p.key)
     -- a draft an earlier Neovim left for an unsent new session here: this one takes it
     local listed = {}
@@ -264,6 +274,35 @@ local function new_session(p, cwd)
   require('agent-ide.ui.chat').open(s, p)
 end
 
+-- Pick a configured agent (`<leader>A` or `:AgentsNew`), remember it for future new sessions
+-- and folders (`A` / `+ New session`), and start a session in project `p`.
+local function pick_agent(p, cwd)
+  local agents = require('agent-ide.agents')
+  local current = agents.default()
+  local items = {}
+  for _, name in ipairs(agents.names()) do
+    local avail, cmd = agents.available(name)
+    items[#items + 1] = { name = name, label = agents.label(name), avail = avail, cmd = cmd }
+  end
+  vim.ui.select(items, {
+    prompt = 'New session with agent',
+    format_item = function(it)
+      local mark = it.name == current and '● ' or '  '
+      local base = it.label == it.name and it.name or (it.label .. ' (' .. it.name .. ')')
+      return mark .. (it.avail and base or (base .. ' [unavailable: ' .. tostring(it.cmd or '?') .. ']'))
+    end,
+  }, function(choice)
+    if not choice then return end
+    if not choice.avail then
+      return notify(('agent "%s" is not available (%s not on PATH)'):format(choice.name, tostring(choice.cmd or '?')))
+    end
+    require('agent-ide.prefs').set('agent', choice.name)
+    render()
+    require('agent-ide.status').refresh()
+    new_session(p, cwd, choice.name)
+  end)
+end
+
 local actions = {}
 
 function actions.open()
@@ -271,7 +310,10 @@ function actions.open()
   if not node then return end
   if node.type == 'session' then
     local m, p = node.session, node.project
-    local s = session.open({ id = m.id, cwd = m.cwd or p.root or p.key, path = m.path, title = m.title })
+    local s = session.open({
+      id = m.id, cwd = m.cwd or p.root or p.key, path = m.path, title = m.title,
+      agent = m.agent, agent_session_id = m.agent_session_id, external = m.external,
+    })
     require('agent-ide.ui.chat').open(s, p)
   elseif node.type == 'new' then
     new_session(node.project)
@@ -293,6 +335,7 @@ end
 function actions.refresh()
   sections.refresh()
   rescan()
+  require('agent-ide.agents.acp.discover').refresh(function() if S.tab then rescan() end end, true)
   if shown then start_live() end
 end
 
@@ -331,6 +374,12 @@ function actions.yank()
   local s = session.get(m.id)
   if s and #s.events > 0 then return take(s.events) end
   if not m.path then return notify('no prompt in this session') end
+  if m.agent and m.agent ~= 'claude' then
+    local ok, data = pcall(vim.fn.readfile, m.path)
+    if not ok then return notify('no prompt in this session') end
+    local _, evs = require('agent-ide.agents.log').parse(table.concat(data, '\n'))
+    return take(evs)
+  end
   index.history(m.path, function(history) take(history or {}) end)
 end
 
@@ -541,6 +590,27 @@ function actions.add_folder()
   end)
 end
 
+-- `<leader>A`: pick an agent (Claude, Antigravity, ...) and start a new session in the row's
+-- project (or pick a folder when not on a project row).
+function actions.new_agent()
+  local node = current_node()
+  local p = node and node.project
+  if p then return pick_agent(p) end
+  local folder = require('agent-ide.ui.drawer_folder')
+  folder.pick(function(dir)
+    if vim.fn.isdirectory(dir) ~= 1 then return notify('not a folder: ' .. dir) end
+    local fp = folder.project_of(dir)
+    local known
+    for _, pr in ipairs(S.projects) do
+      if pr.key == fp.key then known = pr end
+    end
+    if not known then model.add_folder(fp) end
+    S.expanded[fp.key] = true
+    render('n:' .. fp.key)
+    pick_agent(known or fp, fp.cwd)
+  end)
+end
+
 -- The drawer's own keys (`keys.drawer`): name and help text. On a row that has its own handler
 -- for the key (a prompt row's keys, ui/sections.lua) that handler runs instead; `fall`: on a
 -- row that is not a session the key keeps its Vim meaning. `?` (actions.help) lists them all.
@@ -572,6 +642,7 @@ local ACTIONS = {
   { 'close_tmux', 'close the Claude running it in a tmux pane (Ctrl-C twice there; asks first)' },
   { 'folder', 'show the folder of the row: its project\'s git root or folder, the session\'s folder' },
   { 'add_folder', 'pick a folder (zoxide) and start a new session in it' },
+  { 'new_agent', 'pick an agent (Claude, Antigravity, ...) and start a new session in this project' },
 }
 
 -- `keys.drawer`; with `keys = false` (nothing mapped globally) the drawer keeps its defaults,
@@ -779,6 +850,7 @@ local function create_tab()
   sections.setup()
   index.on_change(on_index_change)
   rescan()
+  require('agent-ide.agents.acp.discover').refresh(function() if S.tab then rescan() end end)
 end
 
 ---The main (non-drawer, non-floating) window of the Agents tab; created beside the drawer if missing.
@@ -846,6 +918,37 @@ function M.set_scope(kind, anchor)
   end
   render(focus)
   require('agent-ide.status').refresh()
+end
+
+---`:AgentsNew [agent]`: start a new session with `agent` (or open the agent picker) in the
+---drawer row's project, else the current working directory's project.
+---@param agent? string
+function M.new_with_agent(agent)
+  sync()
+  if not S.tab then create_tab() elseif api.nvim_get_current_tabpage() ~= S.tab then api.nvim_set_current_tabpage(S.tab) end
+  local node = current_node()
+  local p = node and node.project
+  if not p then
+    local folder = require('agent-ide.ui.drawer_folder')
+    p = folder.project_of(vim.fn.getcwd())
+    local known
+    for _, pr in ipairs(S.projects) do
+      if pr.key == p.key then known = pr end
+    end
+    if not known then model.add_folder(p) end
+    p = known or p
+    S.expanded[p.key] = true
+    render('n:' .. p.key)
+  end
+  if agent then
+    local _, err = require('agent-ide.agents').get(agent)
+    if err then return notify(err) end
+    require('agent-ide.prefs').set('agent', agent)
+    render()
+    require('agent-ide.status').refresh()
+    return new_session(p, p.cwd, agent)
+  end
+  pick_agent(p, p.cwd)
 end
 
 ---Scan the sessions again (e.g. after one was restored from the trash).

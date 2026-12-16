@@ -87,7 +87,9 @@ end
 ---@param cb? fun(tokens: integer|nil)
 function M.refresh(s, cb)
   cb = cb or function() end
-  if s:_alive() or not s.path then return vim.schedule(function() cb(s.context_tokens) end) end
+  if s:_alive() then return vim.schedule(function() cb(s.context_tokens) end) end
+  if s.adapter and s.adapter.context then return s.adapter.context(s, cb) end
+  if not s.path then return vim.schedule(function() cb(s.context_tokens) end) end
   vim.uv.fs_stat(s.path, vim.schedule_wrap(function(_, st)
     if not st then return cb(s.context_tokens) end
     local key = st.mtime.sec .. '.' .. st.mtime.nsec .. ':' .. st.size

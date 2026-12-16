@@ -103,10 +103,10 @@ local function part(label, used, stale)
   return ('%s %s %d%%%%'):format(label, bar(pct), pct)
 end
 
--- `quota.file`: limits written by another tool, read at most every 60 s, asynchronously.
-local ext -- { limits = { label, used, resets_at|nil }[], updated = epoch seconds } of the last good read
-local ext_read_at -- M._src.now() of the last read started
-local ext_reading = false
+-- `quota.file` / `quota.files`: limits written by another tool, per agent, read at most every 60 s.
+local ext = {} -- agent -> { limits = { label, used, resets_at|nil }[], updated = epoch seconds }
+local ext_read_at = {} -- agent -> M._src.now() of the last read started
+local ext_reading = {} -- agent -> boolean
 
 ---Epoch seconds of an ISO 8601 time (`2026-11-10T12:00:00.5+01:00`, `…Z`) or of a number
 ---(seconds or milliseconds); nil when it is neither.
@@ -146,24 +146,47 @@ function M._parse_quota_file(text, mtime)
     limits[#limits + 1] = { label = l.label, used = used, resets_at = M._parse_time(l.resetsAt) }
   end
   if #limits == 0 then return nil end
-  return { limits = limits, updated = M._parse_time(obj.updatedAt) or mtime }
+  return { limits = limits, updated = M._parse_time(obj.updatedAt) or M._parse_time(obj.fetchedAtMs) or mtime }
 end
 
-local function quota_file_path()
+---Resolve the external quota JSON path for `agent` (`claude`, `agy`, ...).
+---Supports `quota.files[agent]`, `quota.file` as a map `{ claude = ..., agy = ... }`, or a
+---single `quota.file` string: for non-Claude agents, a sibling `<dir>/<agent>.json` is derived
+---when `quota.file` ends in `claude.json` (so Claude's limits never show for another agent).
+---@param agent string
+---@return string|nil
+function M._quota_file_path(agent)
+  agent = agent or 'claude'
   local q = require('agent-ide.config').get().quota
-  local f = type(q) == 'table' and q.file or nil
-  return type(f) == 'string' and f ~= '' and vim.fn.expand(f) or nil
+  if type(q) ~= 'table' then return nil end
+  if type(q.files) == 'table' and type(q.files[agent]) == 'string' and q.files[agent] ~= '' then
+    return vim.fn.expand(q.files[agent])
+  end
+  local f = q.file
+  if type(f) == 'table' then
+    return type(f[agent]) == 'string' and f[agent] ~= '' and vim.fn.expand(f[agent]) or nil
+  end
+  if type(f) ~= 'string' or f == '' then return nil end
+  local expanded = vim.fn.expand(f)
+  if agent == 'claude' then return expanded end
+  local dir, base = vim.fs.dirname(expanded), vim.fs.basename(expanded)
+  if type(base) == 'string' then
+    local low = base:lower()
+    local suffix = low:match('^claude(%.json)$') or low:match('^claude([%-_].*%.json)$')
+    if suffix then return dir .. '/' .. agent .. suffix end
+  end
+  return nil
 end
 
-local function read_quota_file(path, now)
-  if ext_reading or (ext_read_at and now - ext_read_at < QUOTA_FILE_READ_SECONDS) then return end
-  ext_reading, ext_read_at = true, now
+local function read_quota_file(agent, path, now)
+  if ext_reading[agent] or (ext_read_at[agent] and now - ext_read_at[agent] < QUOTA_FILE_READ_SECONDS) then return end
+  ext_reading[agent], ext_read_at[agent] = true, now
   local function done(v)
     vim.schedule(function()
-      ext_reading = false
-      local before = vim.json.encode(ext or {})
-      ext = v
-      if vim.json.encode(ext or {}) ~= before then M.refresh() end
+      ext_reading[agent] = false
+      local before = vim.json.encode(ext[agent] or {})
+      ext[agent] = v
+      if vim.json.encode(ext[agent] or {}) ~= before then M.refresh() end
     end)
   end
   -- stat first (it follows symlinks): opening a FIFO would block a threadpool thread forever
@@ -183,26 +206,49 @@ local function read_quota_file(path, now)
   end)
 end
 
----The `quota.file` text when it is set, read and fresh (not older than 30 minutes), else nil.
-local function file_quota_text(now)
-  local path = quota_file_path()
+---The `quota.file` text for `agent` when configured, read and fresh (not older than 30 minutes).
+local function file_quota_text(agent, now)
+  local path = M._quota_file_path(agent)
   if not path then return nil end
-  read_quota_file(path, now)
-  if not ext or not ext.updated or now - ext.updated > QUOTA_FILE_MAX_AGE then return nil end
+  read_quota_file(agent, path, now)
+  local e = ext[agent]
+  if not e or not e.updated or now - e.updated > QUOTA_FILE_MAX_AGE then return nil end
   local parts = {}
-  for _, l in ipairs(ext.limits) do
+  for _, l in ipairs(e.limits) do
     parts[#parts + 1] = part(l.label, l.used, l.resets_at ~= nil and now > l.resets_at)
   end
-  return ' · ' .. table.concat(parts, ' · ') .. age_text(now - ext.updated)
+  return ' · ' .. table.concat(parts, ' · ') .. age_text(now - e.updated)
+end
+
+local function focused_agent()
+  local cur = M._src.current()
+  if cur and cur.agent then return cur.agent end
+  local ok, agents = pcall(require, 'agent-ide.agents')
+  return ok and agents.default() or 'claude'
 end
 
 local function quota_text()
   local now = M._src.now()
-  local from_file = file_quota_text(now)
+  local cur_agent = focused_agent()
+  local from_file = file_quota_text(cur_agent, now)
   if from_file then return from_file end
-  if not windows then return '' end
+  local src_windows, src_updated
+  if cur_agent ~= 'claude' then
+    local ok, qmod = pcall(require, 'agent-ide.agents.quota')
+    if ok and qmod then
+      qmod.maybe_poll(cur_agent)
+      src_windows, src_updated = qmod.get(cur_agent)
+    end
+    if not src_windows then
+      local sq = session.quota(cur_agent)
+      if sq then src_windows, src_updated = sq, now end
+    end
+  else
+    src_windows, src_updated = windows, updated
+  end
+  if not src_windows then return '' end
   local names, overage = {}, {}
-  for name, w in pairs(windows) do
+  for name, w in pairs(src_windows) do
     if type(w) == 'table' and type(w.utilization) == 'number' then
       if name:find('overage', 1, true) then overage[#overage + 1] = name else names[#names + 1] = name end
     end
@@ -213,11 +259,11 @@ local function quota_text()
     if oa ~= ob then return oa < ob end
     return a < b
   end)
-  local age = updated and now - updated
+  local age = src_updated and now - src_updated
   local old = age and age > STALE_SECONDS
   local parts = {}
   for _, name in ipairs(names) do
-    local w = windows[name]
+    local w = src_windows[name]
     parts[#parts + 1] = part(label_of(name), w.utilization, old or (type(w.resets_at) == 'number' and now > w.resets_at))
   end
   if #parts == 0 then return '' end
@@ -367,6 +413,7 @@ function M.snapshot()
       local first = s.pending_permissions and s.pending_permissions[1]
       list[#list + 1] = {
         id = s.id,
+        agent = (s.agent and s.agent ~= 'claude') and s.agent or nil,
         project = vim.fs.basename(s.cwd or ''),
         title = s.title or '',
         state = s.state,
@@ -590,7 +637,7 @@ function M._writes() return file_writes end
 function M._refreshes() return refreshes end
 function M._reset()
   windows, updated, q_seen, q_dirty, last_sig, M._file_sig, warned = nil, nil, nil, false, nil, nil, false
-  ext, ext_read_at, ext_reading = nil, nil, false
+  ext, ext_read_at, ext_reading = {}, {}, {}
   file_writes, refreshes, leaving, last_sweep = 0, 0, false, 0
   made = {}
   request_write.reset()

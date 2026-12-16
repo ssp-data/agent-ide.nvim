@@ -4,7 +4,7 @@ Instructions for any AI coding agent (and a quick orientation for humans) workin
 
 ## What this is
 
-A Neovim plugin that manages Claude Code sessions from inside Neovim: a drawer with every session grouped by git repository, a chat in native buffers (a prompt buffer and a markdown transcript), git review (changes, commits, diffs, a commit graph), fuzzy search over all sessions, reusable prompts, and a status for the statusline and an Omarchy bar widget. Lua for everything the user sees, a small Rust helper for scanning, search and file watching.
+A Neovim plugin that manages Claude Code (and Antigravity CLI, over ACP) sessions from inside Neovim: a drawer with every session grouped by git repository, a chat in native buffers (a prompt buffer and a markdown transcript), git review (changes, commits, diffs, a commit graph), fuzzy search over all sessions, reusable prompts, and a status for the statusline and an Omarchy bar widget. Lua for everything the user sees, a small Rust helper for scanning, search and file watching.
 
 - Lua module: `agent-ide`. Command: `:Agents`. Global keys under `<leader>a`.
 - Design document: `docs/superpowers/specs/2026-11-10-agents-ide-design.md` (section 14 lists what changed since approval). Plans per part are in `docs/superpowers/plans/`.
@@ -19,6 +19,7 @@ A Neovim plugin that manages Claude Code sessions from inside Neovim: a drawer w
 | `lua/agent-ide/init.lua`, `config.lua` | setup, defaults, global keys |
 | `lua/agent-ide/prefs.lua` | `prefs.json`: the model last used (what a new session starts with), the legend toggle, the queue panel's Timeline open or closed |
 | `lua/agent-ide/sound.lua` | the chime when a session needs you (`chime.wav` in the cache folder, a system player) |
+| `lua/agent-ide/agents/` | agent registry (`init.lua`), Claude adapter (`claude.lua`), ACP JSON-RPC stack (`acp/{client,adapter,translate,fs,cache,models_fetch,attach,discover}.lua`), plugin-owned session logs (`log.lua`), ACP search (`search.lua`), and CLI quota poller (`quota.lua`) |
 | `lua/agent-ide/claude/` | starting Claude Code (directly or through a keeper), stream parsing, version guard |
 | `lua/agent-ide/keeper/` | the keeper (`main.lua`, run by `nvim -l`, owns a Claude's pipes and outlives Neovim), its client, discovery; `session/attach.lua` reattaches a Session |
 | `lua/agent-ide/session/` | session object, states, prompt queue, actions |
@@ -65,6 +66,7 @@ make test-helper   # Rust tests
 make helper        # build the helper after changing helper/ or pulling
 make test-omarchy  # widget tests (node)
 make test-real     # real Claude on the subscription; not part of `make test`, run on purpose only
+REAL_ACP_AGENTS=agy make test-real-acp # real ACP agents (e.g. agy) in a temp git repo; not part of `make test`
 make changelog     # print the [Unreleased] changelog section (VERSION=x.y.z for a released one)
 make release-notes VERSION=x.y.z   # draft RELEASE_NOTES.md with Claude Code; see "Releasing"
 make demo          # Neovim on the synthetic demo (demo/, see demo/README.md) under /tmp/agent-ide-demo; you drive, for screenshots
@@ -112,6 +114,8 @@ With every user-visible change, in the same commit or pull request:
 
 Small, known:
 
+- Antigravity: `/compact` is off (agy acp 1.5.32 never answers it); no "running elsewhere" detection (`capabilities.live = false`); `D` trashes only the plugin's log; the helper does not index ACP logs (Lua search only). A Session made with an `id` but no `agent` is Claude (`session/object.lua`); only new sessions follow `agents.default()`.
+
 - `lua/agent-ide/prompts/store.lua` checks `fs_write` only for non-nil (short writes); `util/jsonfile.lua` has a safe writer to reuse.
 - `lua/agent-ide/trash.lua` (about 450 lines), `ui/prompt.lua` (about 700), `ui/fulldiff.lua` (about 550) and `ui/queue.lua` (about 380) are over the size the conventions ask for.
 - Timeline: `gd` on a commit opens its full diff; putting the commit graph's cursor on it is not built. Live events carry no `ts` (their arrival time is kept beside them, `Session:time_of`), so a session reattached through a keeper shows the attach time for the events it replays until its transcript is reloaded.
@@ -124,7 +128,7 @@ Small, known:
 - Delete (`D`): the "history file is open" check exists on Linux only; `todos/` and `debug/` files of a session are not moved.
 - `make test-real` has not been run against the features added after the chat was built (`initialize`, `--resume` with `--model`).
 
-From the design, not built: an idle-timeout setting for parked processes (design section 12); prebuilt helper binaries (section 9.2); other agents through ACP (part 6, `docs/superpowers/plans/2026-11-10-part-6-other-agents.md`), deferred until the owner asks. The owner's feedback rounds are `docs/superpowers/plans/2026-11-10-feedback-round-1.md` and `docs/superpowers/specs/2026-11-10-feedback-round-2-design.md`; the appendix of round 1 lists mock views (permission float, slash float, richer fold headers) that were not built.
+From the design, not built: an idle-timeout setting for parked processes (design section 12); prebuilt helper binaries (section 9.2); other ACP agents than Antigravity are configurable but untested day to day (Antigravity `agy` is built: `docs/superpowers/specs/2026-12-16-agy-acp-design.md`, `docs/protocol-acp.md`). The owner's feedback rounds are `docs/superpowers/plans/2026-11-10-feedback-round-1.md` and `docs/superpowers/specs/2026-11-10-feedback-round-2-design.md`; the appendix of round 1 lists mock views (permission float, slash float, richer fold headers) that were not built.
 
 Decisions taken on the owner's behalf, recorded as `Ruling:` lines in the build ledger; the ones that shape behaviour: a hidden session that needs attention is shown as normal while that lasts; in project scope the footer counts only that project, the status file for the bar stays global; `<C-c>` on a drawer session row asks first, in the chat it interrupts at once; quota is never read through credentials or the network; over-long lines are cut for display with a counted marker, the raw view keeps everything; templates and saved prompts are loaded and saved byte for byte; permission rules are offered only where Claude suggests them; review comments live in the plugin's state folder, never in the repository or `.git`, the review flow never opens the chat over the full diff (the prompt opens below it), and comments put into a prompt stay in the review, marked, until that prompt is sent (a direct send, a copy or `dd` also end them); a review that went out as a whole forgets its session, so the next comment asks again; `<S-Tab>` in the drawer is the scope key on every row, so the chat's mode cycle is not on a session row; `y` on a session row yanks its last prompt. A foreground task's `task_*` stream objects (and `background_tasks_changed`) add no fold: the task's own tool call shows it.
 

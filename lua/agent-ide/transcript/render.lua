@@ -171,22 +171,39 @@ local function edit_body(old, new)
   return lines, signs, spans
 end
 
----Body lines of a tool call; for an `Edit` also which of them are removed (`-`) or added (`+`)
----lines, for a `Bash` which are the command (`$`), by index (the `… n more lines` markers are
----none of these), and the spans of changed text in an `Edit` (by index, as `ansi` spans).
+local function is_edit_call(call, input)
+  if call.name == 'Edit' then return true end
+  if (call.name == 'edit_file' or call.acp_kind == 'edit') and type(input.old_string) == 'string' and type(input.new_string) == 'string' then
+    return true
+  end
+  return false
+end
+
+local function is_bash_call(call, input)
+  if call.name == 'Bash' then return true end
+  if (call.name == 'run_command' or call.acp_kind == 'execute') and type(input.command) == 'string' then return true end
+  return false
+end
+
+local function is_write_call(call, input)
+  return call.name == 'Write' or (call.name == 'write_file' and type(input.content) == 'string')
+end
+
+---Body lines of a tool call; for an `Edit` (or ACP edit with diff) also which of them are removed
+---(`-`) or added (`+`) lines, for a `Bash`/`run_command` which are the command (`$`), by index.
 ---@return string[] lines, table<integer, string>|nil signs, table<integer, table[]>|nil spans
 local function call_body(call)
   local input = type(call.input) == 'table' and call.input or {}
   local lines
-  if call.name == 'Bash' then
+  if is_bash_call(call, input) then
     lines = split('$ ' .. tostring(input.command or ''))
     local signs = {}
     for i = 1, math.min(#lines, CAP_INPUT) do signs[i] = '$' end
     return cut_lines(cap(lines, CAP_INPUT), M.MAX_FOLD_LINE), signs
-  elseif call.name == 'Edit' then
+  elseif is_edit_call(call, input) then
     local lines, signs, spans = edit_body(split(input.old_string), split(input.new_string))
     return cut_lines(lines, M.MAX_FOLD_LINE), signs, spans
-  elseif call.name == 'Write' then
+  elseif is_write_call(call, input) then
     lines = split(input.content)
   else
     lines = split(vim.inspect(call.input, INSPECT_OPTS))
@@ -223,7 +240,8 @@ local function result_lines(res)
 end
 
 ---Emit rendered events into `out` ({lines, folds, answers, added, removed, commands, ansi}); `results` maps id -> results, `known` is the set of call ids; `nested` renders a sidechain group's own events without regrouping.
-local function emit(events, results, known, out, nested)
+local function emit(events, results, known, out, nested, heading)
+  heading = heading or 'Claude'
   -- `spans`: the coloured spans of body lines, by index into `body` (from `result_lines`)
   local function block(header, body, spans)
     local first = #out.lines + 1
@@ -255,7 +273,7 @@ local function emit(events, results, known, out, nested)
       i = i + 1 -- rendered with its call
     else
       if after_prompt then
-        plain({ '## Claude', '' })
+        plain({ '## ' .. heading, '' })
         after_prompt = false
       end
       if ev.sidechain and not nested then
@@ -263,7 +281,7 @@ local function emit(events, results, known, out, nested)
         while j <= #events and events[j].sidechain do j = j + 1 end
         local group = vim.list_slice(events, i, j - 1)
         local inner = { lines = {}, folds = {}, answers = {}, added = {}, removed = {}, commands = {}, ansi = {}, edits = {} }
-        emit(group, results, known, inner, true)
+        emit(group, results, known, inner, true, heading)
         local first = block(('▸ subagent (%d events)'):format(#group), inner.lines)
         -- a subagent's Edit folds are not folds of their own here (the whole group is one fold)
         for _, l in ipairs(inner.added) do out.added[#out.added + 1] = first + l end
@@ -288,7 +306,7 @@ local function emit(events, results, known, out, nested)
             vim.list_extend(body, lines)
           end
           local first = block(('▸ %s: %s'):format(first_line(ev.name or '?'), summary(ev.input)), body, spans)
-          if ev.name == 'Edit' then
+          if is_edit_call(ev, type(ev.input) == 'table' and ev.input or {}) then
             out.folds[#out.folds].edit = true
             out.edits[#out.edits + 1] = first
           end
@@ -340,7 +358,7 @@ end
 
 ---Render one turn's events into `out`. Results attach only to calls of the same turn, so a
 ---turn renders the same whatever follows it.
-local function emit_turn(events, out)
+local function emit_turn(events, out, heading)
   local results, known = {}, {}
   for _, ev in ipairs(events) do
     if ev.kind == 'tool_call' and ev.id ~= nil then known[ev.id] = true end
@@ -351,24 +369,19 @@ local function emit_turn(events, out)
       table.insert(results[ev.id], ev)
     end
   end
-  emit(events, results, known, out)
+  emit(events, results, known, out, false, heading)
 end
 
----Render events turn by turn; the result is the concatenation of each turn rendered alone.
----`answers`: the first line of every main-thread `text` event (a subagent's text is not one).
----`added`, `removed`: the `+` and `-` lines of every `Edit`, a subagent's included; `edits`: the first
----line of every `Edit` fold of its own (they start open; a subagent's are inside its fold).
----`commands`: the command lines of every `Bash` call, a subagent's included.
----`ansi`: the coloured spans of tool results (0-based byte columns, end exclusive), with the
----highlight group `ansi.spec` defines.
 ---@param events table[]
----@return { lines: string[], folds: { first: integer, last: integer, edit: boolean|nil }[], answers: integer[], added: integer[], removed: integer[], commands: integer[], ansi: { line: integer, col: integer, end_col: integer, hl: string }[], edits: integer[] }
-function M.render(events)
+---@param opts? { agent_label?: string }
+function M.render(events, opts)
+  local heading = type(opts) == 'table' and type(opts.agent_label) == 'string' and opts.agent_label ~= ''
+    and opts.agent_label or 'Claude'
   local out = { lines = {}, folds = {}, answers = {}, added = {}, removed = {}, commands = {}, ansi = {}, edits = {} }
   local first = 1
   for i = 2, #events + 1 do
     if i > #events or M.starts_turn(events[i]) then
-      emit_turn(vim.list_slice(events, first, i - 1), out)
+      emit_turn(vim.list_slice(events, first, i - 1), out, heading)
       first = i
     end
   end

@@ -7,6 +7,7 @@
 -- runtime folders, so the plugin's own files (saved prompts, the default library, the index cache,
 -- quota.json, the per-Neovim status files a desktop bar reads) are never the user's.
 local xdg_root = vim.fn.tempname() .. '-xdg'
+vim.uv.os_setenv('AGENT_IDE_TESTING', '1')
 local data_home = xdg_root .. '/data'
 for name, sub in pairs({ XDG_DATA_HOME = 'data', XDG_CACHE_HOME = 'cache', XDG_STATE_HOME = 'state', XDG_RUNTIME_DIR = 'run' }) do
   local d = xdg_root .. '/' .. sub
@@ -19,7 +20,8 @@ end
 local function kill_keepers()
   local dir = xdg_root .. '/run/agent-ide'
   for _, f in ipairs(vim.fn.glob(dir .. '/keeper-*.json', false, true)) do
-    local ok, data = pcall(vim.json.decode, table.concat(vim.fn.readfile(f), '\n'))
+    local rok, lines = pcall(vim.fn.readfile, f)
+    local ok, data = rok and pcall(vim.json.decode, table.concat(lines, '\n')) or false, nil
     if ok and type(data) == 'table' and type(data.keeper_pid) == 'number' then
       pcall(vim.uv.kill, data.keeper_pid, 15)
       if type(data.claude_pid) == 'number' then pcall(vim.uv.kill, data.claude_pid, 15) end
@@ -58,7 +60,13 @@ local function filter_cases(case)
     -- prefs.json (the model last used, the legend toggle) is kept across restarts on purpose;
     -- between cases it would leak one case's choices into the next
     vim.fn.delete(xdg_root .. '/state/nvim/agent-ide/prefs.json')
+    vim.fn.delete(xdg_root .. '/state/nvim/agent-ide/acp_cache.json')
+    vim.fn.delete(xdg_root .. '/state/nvim/agent-ide/sessions', 'rf')
     if package.loaded['agent-ide.prefs'] then package.loaded['agent-ide.prefs']._reset() end
+    if package.loaded['agent-ide.agents.acp.cache'] then package.loaded['agent-ide.agents.acp.cache']._reset() end
+    if package.loaded['agent-ide.agents.acp.discover'] then package.loaded['agent-ide.agents.acp.discover']._reset() end
+    if package.loaded['agent-ide.agents.acp.models_fetch'] then package.loaded['agent-ide.agents.acp.models_fetch']._reset() end
+    if package.loaded['agent-ide.agents.quota'] then package.loaded['agent-ide.agents.quota']._reset() end
     kill_keepers()
     local ok, e = pcall(test, ...)
     if not ok then error(tostring(e), 0) end

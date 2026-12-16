@@ -9,6 +9,13 @@ end, { nargs = '?', desc = 'Agent-IDE: toggle the Agents tab; `project` / `all` 
     return vim.tbl_filter(function(w) return vim.startswith(w, lead) end, { 'project', 'all' })
   end })
 
+vim.api.nvim_create_user_command('AgentsNew', function(o)
+  require('agent-ide').new_session(o.args)
+end, { nargs = '?', desc = 'Agent-IDE: start a new session with a chosen agent',
+  complete = function(lead)
+    return vim.tbl_filter(function(w) return vim.startswith(w, lead) end, require('agent-ide.agents').names())
+  end })
+
 vim.api.nvim_create_user_command('AgentsSearch', function(o)
   require('agent-ide').search({ query = o.args })
 end, { nargs = '*', desc = 'Agent-IDE: search all sessions' })

@@ -182,7 +182,7 @@ end
 local function claude_commands(s)
   local own = s and s.slash_commands
   if own and #own > 0 then return own end
-  return require('agent-ide.session.commands').fallback(s and s.cwd)
+  return require('agent-ide.session.commands').fallback(s and s.cwd, s and s.agent)
 end
 
 -- Names of the commands and skills the Prompts node found (cached per scan result).

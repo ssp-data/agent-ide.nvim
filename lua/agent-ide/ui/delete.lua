@@ -78,6 +78,30 @@ end
 function M.run(node, done)
   local m = node.session
   local id = m.id
+  if m.agent and m.agent ~= 'claude' then
+    local why = busy_reason(id)
+    if why then return warn('not deleted: ' .. why) end
+    local bufs, unsent = buffers_of(id)
+    if unsent then return warn('not deleted: its prompt holds unsent text') end
+    local label = require('agent-ide.agents').label(m.agent)
+    if not m.path or not vim.uv.fs_stat(m.path) then
+      local hint = m.agent == 'agy' and m.agent_session_id
+        and ('run `agy conversations clean ' .. m.agent_session_id .. '` to delete it')
+        or ('delete it through ' .. label)
+      return notify(('this %s session lives only in %s; %s'):format(label, label, hint))
+    end
+    local msg = ('Remove Agent-IDE\'s local log for this %s session?\n(%s\'s own conversation history is left untouched.)\n\n%s')
+      :format(label, label, (m.title or id):gsub('[\r\n]+', ' '))
+    if vim.fn.confirm(msg, '&Remove log\n&Cancel', 2) ~= 1 then return end
+    local ok, err = vim.uv.fs_unlink(m.path)
+    if not ok then return warn('not deleted: ' .. tostring(err)) end
+    close_buffers(bufs)
+    require('agent-ide.session').forget(id)
+    local hidden = require('agent-ide.hidden')
+    if hidden.is(id) then hidden.set(id, false) end
+    notify('removed local session log')
+    return done()
+  end
   if not trash.valid_id(id) then return warn('cannot delete: not a session id') end
   if not m.path then return warn('cannot delete: the session has no transcript yet') end
   local why = local_reason(m)

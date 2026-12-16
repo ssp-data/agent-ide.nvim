@@ -157,7 +157,13 @@ function M.build(projects, state_of, expanded, now, icons, projects_dir, note_of
     end
 
     if is_open then
-      add({ { '    + New session' } }, { type = 'new', project = project })
+      local def_agent = require('agent-ide.agents').default()
+      if def_agent ~= 'claude' then
+        local tag = require('agent-ide.agents').tag(def_agent) or def_agent
+        add({ { '    + New session' }, { ' · ', 'AgentIdeAge' }, { one_line(tag), 'AgentIdeAgent' } }, { type = 'new', project = project })
+      else
+        add({ { '    + New session' } }, { type = 'new', project = project })
+      end
       local key = project.key .. '/sessions'
       local sec_open = expanded[key] ~= false
       add({ { '  ' .. (sec_open and icons.open or icons.closed) .. ' '
@@ -171,6 +177,11 @@ function M.build(projects, state_of, expanded, now, icons, projects_dir, note_of
           if icon ~= '' then
             sl[#sl + 1] = { icon, group }
             sl[#sl + 1] = { ' ' }
+          end
+          if s.agent and s.agent ~= 'claude' then
+            local tag = require('agent-ide.agents').tag(s.agent) or s.agent
+            sl[#sl + 1] = { one_line(tag), 'AgentIdeAgent' }
+            sl[#sl + 1] = { ' · ', 'AgentIdeAge' }
           end
           if s.subpath and s.subpath ~= '' then sl[#sl + 1] = { one_line(s.subpath) .. '/ · ', title_hl } end
           sl[#sl + 1] = { one_line(s.title), title_hl, fit = true }

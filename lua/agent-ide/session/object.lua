@@ -1,33 +1,23 @@
--- The Session object: one Claude conversation driven from this Neovim. Owns at most one
--- `claude -p` process, keeps the transcript events, the state, a prompt queue and open
--- permission asks. Stream actions and process exit are handled in session/actions.lua.
-local process = require('agent-ide.claude.process')
-local stream = require('agent-ide.claude.stream')
+-- The Session object: one conversation with an agent, driven from this Neovim. Owns at most
+-- one agent process (through its adapter, lua/agent-ide/agents), keeps the transcript events,
+-- the state, a prompt queue and open permission asks. Stream actions and process exit are
+-- handled in session/actions.lua.
 local actions = require('agent-ide.session.actions')
+local agents = require('agent-ide.agents')
 
 local M = {}
 
 local RAW_KEEP = 5000
 M.RAW_KEEP = RAW_KEEP
-local DENY_MESSAGE = 'Denied by user in Neovim'
-
-local request_n = 0 -- ids of control requests we send: r1, r2, ...
-local init_n = 0 -- ids of the `initialize` requests: i1, i2, ... (apart, so r1 stays the first setting)
 
 local Session = {}
 Session.__index = Session
 M.Session = Session
 
-function M._reset_ids() request_n, init_n = 0, 0 end
-
----A request id replayed from a keeper (`r12`, `i3`): the counters move past it.
----@param id any
-function M._bump_ids(id)
-  local kind, n = tostring(id):match('^([ri])(%d+)$')
-  if not kind then return end
-  n = tonumber(n)
-  if kind == 'r' then request_n = math.max(request_n, n) else init_n = math.max(init_n, n) end
-end
+-- The Claude adapter numbers its control requests; a keeper replay moves the counters past
+-- the ids it replays (session/attach.lua).
+function M._reset_ids() require('agent-ide.agents.claude')._reset_ids() end
+function M._bump_ids(id) require('agent-ide.agents.claude')._bump_ids(id) end
 
 function Session:_emit(what) require('agent-ide.session')._emit(self, what) end
 
@@ -38,8 +28,13 @@ function Session:_set_state(state)
 end
 
 function Session:_append(ev)
+  local now = os.time()
   self.events[#self.events + 1] = ev
-  self.arrival[ev] = os.time() -- beside the event, which stays what Claude sent
+  self.arrival[ev] = now -- beside the event, which stays what the agent sent
+  if self.log and not ev.live_only and not self.replaying then
+    if ev.ts == nil then ev.ts = now end
+    self.log:append(ev, ev.ts)
+  end
   self:_emit('events')
 end
 
@@ -64,20 +59,10 @@ end
 
 function Session:_alive() return self.proc ~= nil and self.proc:alive() end
 
----Write one object to Claude's stdin and record it.
+---Write one object to the agent's stdin and record it (Claude's wire; tests use it).
 function Session:_write(obj)
-  if not self:_alive() then return false end
-  if not self.proc:send(obj) then return false end
-  self:_raw('out', vim.json.encode(obj))
-  return true
-end
-
-function Session:_control(request)
-  request_n = request_n + 1
-  local id = 'r' .. request_n
-  if not self:_write({ type = 'control_request', request_id = id, request = request }) then return false end
-  self.requests[id] = request
-  return true
+  if not self:_alive() or not self.proc.write then return false end
+  return self.proc:write(obj)
 end
 
 ---Empty the queue; returns the prompts dropped.
@@ -108,51 +93,32 @@ function Session:_settle(failed)
 end
 
 function Session:_has_transcript()
-  return self.path ~= nil and vim.uv.fs_stat(self.path) ~= nil
+  return (self.path ~= nil and vim.uv.fs_stat(self.path) ~= nil) or self.external == true
 end
 
-function Session:_start_process()
-  local resume = self.sent_before or self:_has_transcript()
-  local decoder = stream.new()
-  local proc
-  local function mine() return self.proc == proc end
-  local err
-  proc, err = process.start({
-    cwd = self.cwd,
-    session_id = self.id,
-    resume = resume,
-    path = self.path,
-    model = require('agent-ide.prefs').start_model(self),
-    on_object = function(obj, raw)
-      if not mine() then return end
-      self:_raw('in', raw)
-      for _, a in ipairs(decoder:feed(obj, raw)) do actions.handle(self, a) end
-    end,
-    on_garbage = function(line)
-      if not mine() then return end
+---What the adapter feeds this session: wire lines, Actions, the exit. The adapter ignores
+---callbacks of a process that is no longer `self.proc`.
+function Session:_sink()
+  return {
+    raw = function(dir, line) self:_raw(dir, line) end,
+    action = function(a) actions.handle(self, a) end,
+    garbage = function(line)
       self:_raw('in', line)
       self:_append({ kind = 'unknown', label = 'not JSON', raw = line, live_only = true })
     end,
-    on_exit = function(code, _, tail)
-      if mine() then actions.on_exit(self, code, tail) end
-    end,
-    on_pid = function(pid) -- a keeper names Claude's pid once it is up
-      if mine() then self.pid = pid end
-    end,
-  })
-  if not proc then return false, 'cannot start Claude: ' .. tostring(err) end
-  self.proc, self.owned, self.parking, self.interrupted, self.requests = proc, true, false, false, {}
-  self.pid = proc.handle and proc.handle.pid
-  proc.queue_source = function() return self.queue end -- handed to a keeper when Neovim quits
-  -- the very first line of every new process: Claude answers with its models and commands,
-  -- without a turn (docs/protocol.md); the prompt is written after it
-  init_n = init_n + 1
-  local iid = 'i' .. init_n
-  if self:_write({ type = 'control_request', request_id = iid, request = { subtype = 'initialize' } }) then
-    self.requests[iid] = { subtype = 'initialize' }
-  end
-  require('agent-ide.claude.version').check() -- first start only; see claude/version.lua
-  for _, req in ipairs(self.deferred) do self:_control(req) end
+    exit = function(code, tail) actions.on_exit(self, code, tail) end,
+    pid = function(pid) self.pid = pid end,
+  }
+end
+
+function Session:_start_process()
+  self.requests = {}
+  local handle, err = self.adapter.start(self, self:_sink())
+  if not handle then return false, err end
+  self.proc, self.owned, self.parking, self.interrupted = handle, true, false, false
+  self.pid = handle.pid
+  -- mode, model and config changes asked for before the process ran
+  for _, req in ipairs(self.deferred) do handle:send_setting(req) end
   self.deferred = {}
   return true
 end
@@ -170,7 +136,7 @@ function Session:_start_turn(text)
   self:_set_state('busy')
   -- The process died before it could read the prompt: make sure it exits, so the exit
   -- path marks this turn failed.
-  if not self:_write({ type = 'user', message = { role = 'user', content = text } }) and self.proc then
+  if not self.proc:prompt(text) and self.proc then
     self.proc:stop(nil, true)
   end
   return true
@@ -178,29 +144,28 @@ end
 
 -- Public methods -------------------------------------------------------------------------
 
----A send now would start a Claude process (none runs here, none is being stopped, no keeper
----holds one to attach to).
+---A send now would start the agent's process (none runs here, none is being stopped, no
+---keeper holds one to attach to).
 function Session:needs_start()
-  return not self:_alive() and not self.parking and not require('agent-ide.keeper').info(self.id)
+  return not self:_alive() and not self.parking
+    and not (self.capabilities.keeper and require('agent-ide.keeper').info(self.id))
 end
 
----Another Claude (a terminal) runs this session. The stale live entry of our own dead
----process (same pid) does not count, nor does a live map not refreshed for two poll intervals,
----nor a Claude a keeper of this plugin holds (that one is attached to, not driven elsewhere).
+---Another process (e.g. a terminal Claude) runs this session. Only agents with `capabilities.live`
+---report external live processes.
 function Session:_elsewhere()
-  if self:_alive() then return false end
+  if not self.capabilities.live or self:_alive() then return false end
   local e = require('agent-ide.live').fresh()[self.id]
   return e ~= nil and (self.pid == nil or e.pid ~= self.pid) and not require('agent-ide.keeper').claude_pids()[e.pid]
 end
 
----A keeper holds a Claude for this session and nothing runs here: attach to it; `cb(ok)`.
+---A keeper holds a process for this session and nothing runs here: attach to it; `cb(ok)`.
 ---False when there is nothing to attach to (or it is attached, or attaching).
 ---@param cb? fun(ok: boolean, why?: string)
 ---@return boolean
 function Session:attach(cb)
-  local info = require('agent-ide.keeper').info(self.id)
-  if not info or self:_alive() or self.parking then return false end
-  return require('agent-ide.session.attach').attach(self, info, cb or function() end)
+  if not self.adapter.attach then return false end
+  return self.adapter.attach(self, cb or function() end)
 end
 
 ---The next queued prompt starts a turn when none runs (after an attach).
@@ -215,18 +180,28 @@ function Session:_resume_queue()
 end
 
 ---Send a prompt; starts the process when none runs, queues while a turn is running.
+---When waiting on an ACP `ask_question`, typing a reply into the prompt answers it directly.
 ---@param text string
 ---@return boolean ok, string|nil reason
 function Session:send(text)
   if type(text) ~= 'string' or not text:find('%S') then return false, 'empty' end
   if self:_elsewhere() then return false, 'running elsewhere' end
+  -- If an ACP `ask_question` is open, sending text in the prompt answers that question directly
+  if self.state == 'waiting' and self:_alive() then
+    for _, p in ipairs(self.pending_permissions) do
+      if p.kind == 'ask_question' then
+        self:_append({ kind = 'prompt', text = text })
+        return self:answer(p.request_id, true, { text = text })
+      end
+    end
+  end
   self.queue[#self.queue + 1] = text
   if self.state == 'busy' or self.state == 'waiting' or self.parking or self.attaching then
     self:_emit('meta')
     return true
   end
-  -- a keeper holds this session's Claude: attach, then the queue goes on
-  if not self:_alive() and require('agent-ide.keeper').info(self.id) then
+  -- a keeper holds this session's process: attach, then the queue goes on
+  if not self:_alive() and self.capabilities.keeper and require('agent-ide.keeper').info(self.id) then
     self:_emit('meta')
     self:attach(function(ok) if ok then self:_resume_queue() end end)
     return true
@@ -245,47 +220,60 @@ end
 ---Interrupt the running turn and drop the queue.
 ---@return string[] dropped prompts, boolean sent
 function Session:interrupt()
-  local sent = self:_alive() and self:_control({ subtype = 'interrupt' }) or false
+  local sent = self:_alive() and self.proc:interrupt() or false
   -- only a running turn ends with a result that must not start the next prompt
   if sent and (self.state == 'busy' or self.state == 'waiting') then self.interrupted = true end
   return self:_drop_queue(), sent
 end
 
--- Mode and model changes before a process runs are sent right after it starts.
-function Session:_setting(request)
-  if self:_alive() then return self:_control(request) end
-  self.deferred[#self.deferred + 1] = request
+-- Mode, model and config changes before a process runs are sent right after it starts.
+function Session:_setting(op, value, extra)
+  if self:_alive() then
+    if not self.proc[op] then return false end
+    return self.proc[op](self.proc, value, extra)
+  end
+  self.deferred[#self.deferred + 1] = self.adapter.setting(op, value, extra)
   return true
 end
 
----Ask Claude for another mode. Until Claude confirms or refuses, `mode_requested` holds the
----mode asked for (plugin name: `manual` for Claude's `default`).
----@param mode string Claude's mode name ('plan', 'acceptEdits', 'default', ...)
+---Ask the agent for another mode. Until it confirms or refuses, `mode_requested` holds the
+---mode asked for (plugin name: `manual` for `default`).
+---@param mode string the agent's mode name
 ---@return boolean
 function Session:set_mode(mode)
-  if not self:_setting({ subtype = 'set_permission_mode', mode = mode }) then return false end
-  self.mode_requested = mode == 'default' and 'manual' or mode
+  if not self:_setting('set_mode', mode) then return false end
+  self.mode_requested = self.adapter.plugin_mode(mode)
   self:_emit('meta')
   return true
 end
 
----Ask Claude for another model; `model_requested` holds it until Claude answers.
+---Ask the agent for another model; `model_requested` holds it until it answers.
+---Optional `cb(err, config_options)` fires when the ACP adapter answers with updated configOptions.
 ---@param model string
+---@param cb? fun(err: table|nil, config_options: table[]|nil)
 ---@return boolean
-function Session:set_model(model)
-  if not self:_setting({ subtype = 'set_model', model = model }) then return false end
+function Session:set_model(model, cb)
+  if not self:_setting('set_model', model, cb) then return false end
   self.model_requested = model
   self:_emit('meta')
   return true
 end
 
+---Ask an ACP agent for another thinking level (or config option).
+---@param level string
+---@param cb? fun(err: table|nil, config_options: table[]|nil)
+---@return boolean
+function Session:set_thought_level(level, cb)
+  if not self:_setting('set_thought_level', level, cb) then return false end
+  self.thought_level_requested = level
+  self:_emit('meta')
+  return true
+end
+
 ---Answer an open permission ask (also user questions and plan approvals).
----`updated_permissions` (with an allow) are permission updates in Claude's suggestion shape
----(`setMode`, `addRules`, ...) that Claude applies with the answer; a `setMode` among them is
----pending in `mode_requested` until Claude reports the mode.
 ---@param request_id string
 ---@param allow boolean
----@param opts? { updated_input?: table, message?: string, updated_permissions?: table[] }
+---@param opts? { updated_input?: table, message?: string, updated_permissions?: table[], option_id?: string, text?: string }
 ---@return boolean answered
 function Session:answer(request_id, allow, opts)
   opts = opts or {}
@@ -295,17 +283,10 @@ function Session:answer(request_id, allow, opts)
   end
   if not idx then return false end
   local p = self.pending_permissions[idx]
-  local response = allow and { behavior = 'allow', updatedInput = opts.updated_input or p.input }
-    or { behavior = 'deny', message = opts.message or DENY_MESSAGE }
-  local updates = allow and opts.updated_permissions or nil
-  if updates and #updates > 0 then response.updatedPermissions = updates end
-  if not self:_write({ type = 'control_response',
-    response = { subtype = 'success', request_id = request_id, response = response } }) then
-    return false
-  end
-  for _, u in ipairs(updates or {}) do
+  if not self:_alive() or not self.proc:answer(p, allow, opts) then return false end
+  for _, u in ipairs(allow and opts.updated_permissions or {}) do
     if u.type == 'setMode' and type(u.mode) == 'string' then
-      self.mode_requested = u.mode == 'default' and 'manual' or u.mode
+      self.mode_requested = self.adapter.plugin_mode(u.mode)
       self.mode_by_answer = self.mode_requested -- given up at the end of the turn if unconfirmed
       self:_emit('meta')
     end
@@ -322,7 +303,7 @@ end
 function Session:park(cb)
   cb = cb or function() end
   if self.state == 'busy' or self.state == 'waiting' then
-    local choice = vim.fn.confirm('Claude is still working in this session. Stop it?', '&Stop\n&Cancel', 2)
+    local choice = vim.fn.confirm(self.adapter.confirm_stop_text, '&Stop\n&Cancel', 2)
     if choice ~= 1 then return vim.schedule(function() cb(false) end) end
   end
   local dropped = self:_drop_queue()
@@ -341,44 +322,28 @@ function Session:mark_seen()
   if self.state == 'done' or self.state == 'failed' then self:_set_state('idle') end
 end
 
----Load the transcript's history into `events`. Reloads only when the file changed and no
----process runs; always calls `cb` (scheduled). Events added while loading are kept after
----the history.
+---Load the session's history into `events` (the adapter's: Claude's transcript file, the
+---plugin's own log or ACP `session/load` for other agents); always calls `cb` (scheduled).
 ---@param cb? fun()
 ---@param no_attach? boolean read from disk only (the attach was refused or failed)
 function Session:load(cb, no_attach)
   cb = cb or function() end
-  -- a keeper holds this session's Claude: the history comes with the attach; when it is refused
-  -- (another Neovim drives it) the transcript on disk is read once, never attached again
   if not no_attach and self:attach(function(ok) if not ok then self:load(cb, true) else cb() end end) then return end
-  if not self.path then return vim.schedule(cb) end
-  vim.uv.fs_stat(self.path, vim.schedule_wrap(function(_, st)
-    local key = st and (st.mtime.sec .. '.' .. st.mtime.nsec .. ':' .. st.size)
-    if not st or self:_alive() or key == self.loaded_key then return cb() end
-    local count = #self.events
-    require('agent-ide.index').history(self.path, function(history)
-      local extra = vim.list_slice(self.events, count + 1)
-      local ts = self.turn_start
-      if #extra > 0 and ts > count then
-        ts = ts - count + #history -- the turn started during the load: follow its prompt
-      else
-        ts = math.max(ts, #history + 1) -- never backwards
-        self.streaming = ''
-      end
-      self.events = vim.list_extend(history, extra)
-      self.turn_start, self.loaded_key = ts, key
-      self:_emit('events')
-      require('agent-ide.session.context').refresh(self) -- the winbar's `~123k`, in the background
-      cb()
-    end)
-  end))
+  self.adapter.history(self, cb)
 end
 
----@param opts { id?: string, cwd: string, path?: string, title?: string }
+---@param opts { id?: string, cwd: string, path?: string, title?: string, agent?: string, agent_session_id?: string, external?: boolean }
 ---@param id string
 function M.new(opts, id)
+  -- an existing session (it has an id) that names no agent is a Claude one: the scan of
+  -- Claude's transcripts carries no agent, and must not follow a default set to another agent
+  local name = opts.agent or (opts.id and 'claude') or agents.default()
+  local adapter, err = agents.get(name)
+  if not adapter then error('agent-ide: ' .. tostring(err), 2) end
   return setmetatable({
     id = id, cwd = opts.cwd, path = opts.path, title = opts.title,
+    agent = name, adapter = adapter, capabilities = vim.deepcopy(adapter.capabilities),
+    agent_session_id = opts.agent_session_id, external = opts.external == true,
     state = opts.id and 'parked' or 'idle',
     events = {}, streaming = '', turn_start = 1, pending_permissions = {}, queue = {}, raw = {}, raw_dropped = 0,
     unread = false, owned = false, visible = false,

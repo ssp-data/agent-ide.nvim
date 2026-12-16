@@ -88,7 +88,9 @@ local function show_preview()
       return view.render_preview(P.v, { lines = { '(this event is no longer in the transcript)' }, folds = {} }, 1, nil,
         hit.title, keys.hint())
     end
-    local out = render.render(c.events)
+    local r_opts = hit.agent and hit.agent ~= 'claude'
+      and { agent_label = require('agent-ide.agents').label(hit.agent) } or nil
+    local out = render.render(c.events, r_opts)
     local target = hit.event and locate.line_in_turn(c.events, hit.event - c.first + 1) or 1
     local terms = hl.terms(P.sent_query or '', hit, out.lines)
     local occ = hl.occurrences(out.lines, terms)
