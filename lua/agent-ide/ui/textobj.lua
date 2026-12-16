@@ -15,13 +15,16 @@ local NOTICE = 'Agent-IDE: no Claude answer here'
 ---@param s table Session
 ---@param turn table[] events of the last turn
 ---@param turn_n integer rendered line count of `turn`
+local function label_of(s) return s and s.adapter and s.adapter.label or 'Claude' end
+
 local function stream_lines(s, turn, turn_n)
   if s.streaming == '' then return 0 end
+  local opts = { agent_label = label_of(s) }
   local with = vim.list_slice(turn)
   with[#with + 1] = { kind = 'text', text = '' }
-  local text_n = #render.render({ { kind = 'text', text = '' } }).lines
-  local header_n = #render.render(with).lines - text_n - turn_n
-  return header_n + #render.render({ { kind = 'text', text = s.streaming } }).lines - 1
+  local text_n = #render.render({ { kind = 'text', text = '' } }, opts).lines
+  local header_n = #render.render(with, opts).lines - text_n - turn_n
+  return header_n + #render.render({ { kind = 'text', text = s.streaming } }, opts).lines - 1
 end
 
 ---Answers in the transcript of `s`, oldest first: `{ header, last }` buffer lines (1-based).
@@ -42,18 +45,20 @@ function M.answers(buf, s)
       first = i
     end
   end
+  local heading = '## ' .. label_of(s)
+  local opts = { agent_label = label_of(s) }
   local count = api.nvim_buf_line_count(buf)
   local out, offset = {}, 0
   for k, turn in ipairs(turns) do
-    local n = #render.render(turn).lines
+    local n = #render.render(turn, opts).lines
     if render.starts_turn(turn[1]) then
       local is_last = k == #turns
       local extra = is_last and stream_lines(s, turn, n) or 0
       if #turn > 1 or extra > 0 then
-        local prompt_n = #render.render({ turn[1] }).lines
+        local prompt_n = #render.render({ turn[1] }, opts).lines
         local header = offset + prompt_n + 1
         local last = offset + n + extra
-        if last <= count and api.nvim_buf_get_lines(buf, header - 1, header, false)[1] == '## Claude' then
+        if last <= count and api.nvim_buf_get_lines(buf, header - 1, header, false)[1] == heading then
           out[#out + 1] = { header = header, last = last }
         end
       end

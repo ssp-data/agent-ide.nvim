@@ -121,15 +121,30 @@ end
 -- The choice: the ask window, or `vim.ui.select` by `chat.ask_picker` (ui/ask_select.lua).
 local function select(items, prompt, done, view) require('agent-ide.ui.ask_select').select(items, prompt, done, view) end
 
+local function label_of(s) return s and s.adapter and s.adapter.label or 'Claude' end
+
 ---Ask the user about `p`; `finish(cancelled, choice)` once the select (chain) is over.
 local function ask_permission(s, p, finish)
-  local items = {
-    { label = 'Allow', run = function() s:answer(p.request_id, true) end },
-    { label = 'Deny', run = function() s:answer(p.request_id, false) end },
-  }
-  vim.list_extend(items, suggestion_items(s, p))
-  -- through vim.ui.select the question is the prompt, which pickers show as a title and cut,
-  -- so it also goes to the message line, as wide as the screen
+  local items = {}
+  if type(p.options) == 'table' and #p.options > 0 then
+    for _, o in ipairs(p.options) do
+      if type(o) == 'table' and o.optionId ~= nil then
+        local oid = o.optionId
+        local allow = type(o.kind) ~= 'string' or not o.kind:find('^reject')
+        items[#items + 1] = {
+          label = tostring(o.name or oid),
+          run = function() s:answer(p.request_id, allow, { option_id = oid }) end,
+        }
+      end
+    end
+  end
+  if #items == 0 then
+    items = {
+      { label = 'Allow', run = function() s:answer(p.request_id, true) end },
+      { label = 'Deny', run = function() s:answer(p.request_id, false) end },
+    }
+    vim.list_extend(items, suggestion_items(s, p))
+  end
   select(items, ask.question(p), function(choice) finish(choice == nil, choice) end,
     { rows = ask.permission_rows(p), title = 'Permission', echo = true })
 end
@@ -181,14 +196,14 @@ local function ask_several(q, items, done)
   round()
 end
 
----One select per question, in order; a multi-select question takes several rounds. Claude
----reads a multi-select answer as the chosen labels joined by ", ".
+---One select per question, in order; handles both Claude's `AskUserQuestion` and Antigravity's
+---`ask_question` (`p.kind == 'ask_question'`, string options, `is_multi_select`).
 local function ask_questions(s, p, finish)
   local input = type(p.input) == 'table' and p.input or {}
   local questions = type(input.questions) == 'table' and input.questions or {}
-  local answers = {}
+  local is_acp = p.kind == 'ask_question'
+  local answers, ordered = {}, {}
   local function cancel()
-    -- cancelling a question that is gone anyway needs no answer and no notice
     finish(false, is_open(s, p.request_id) and { run = function()
       s:answer(p.request_id, false, { message = QUESTION_CANCELLED })
     end } or nil)
@@ -196,13 +211,20 @@ local function ask_questions(s, p, finish)
   local function step(i)
     local q = questions[i]
     if q == nil then
+      if is_acp then
+        local text = #ordered == 1 and ordered[1].answer
+          or table.concat(vim.tbl_map(function(x) return x.question .. ': ' .. x.answer end, ordered), '\n')
+        return finish(false, { run = function() s:answer(p.request_id, true, { text = text }) end })
+      end
       local updated = vim.deepcopy(input)
       updated.answers = answers
       return finish(false, { run = function() s:answer(p.request_id, true, { updated_input = updated }) end })
     end
     local items = {}
     for _, o in ipairs(type(q) == 'table' and type(q.options) == 'table' and q.options or {}) do
-      if type(o) == 'table' and type(o.label) == 'string' then
+      if type(o) == 'string' and o ~= '' then
+        items[#items + 1] = { label = o, value = o }
+      elseif type(o) == 'table' and type(o.label) == 'string' then
         local d = type(o.description) == 'string' and o.description ~= '' and (' — ' .. o.description) or ''
         items[#items + 1] = { label = o.label .. d, value = o.label }
       end
@@ -210,12 +232,12 @@ local function ask_questions(s, p, finish)
     if #items == 0 then return cancel() end
     local function answered(value)
       if value == nil then return cancel() end
-      -- the ask went away while this question was open: say so instead of asking on
       if not is_open(s, p.request_id) then return finish(false, { run = function() end }) end
       answers[tostring(q.question)] = value
+      ordered[#ordered + 1] = { question = tostring(q.question), answer = value }
       step(i + 1)
     end
-    if q.multiSelect == true then
+    if q.multiSelect == true or q.is_multi_select == true then
       return ask_several(q, items, function(labels) answered(labels and table.concat(labels, ', ')) end)
     end
     select(items, tostring(q.question), function(choice) answered(choice and choice.value) end,
@@ -246,7 +268,7 @@ local function open_now(s, force)
       vim.defer_fn(function() M.maybe_prompt(s) end, BLOCKED_RETRY_MS)
     elseif typing_in_prompt(s, m.mode) and not c.echoed[p.request_id] then
       c.echoed[p.request_id] = true
-      echo(('Claude asks: %s: %s  (%s to answer)'):format(first_line(p.tool_name), first_line(ask.summary(p)), answer_key()))
+      echo(('%s asks: %s: %s  (%s to answer)'):format(label_of(s), first_line(p.tool_name), first_line(ask.summary(p)), answer_key()))
     end
     return
   end
@@ -265,7 +287,7 @@ local function open_now(s, force)
     end
     M.maybe_prompt(s)
   end
-  if p.tool_name == 'AskUserQuestion' then
+  if p.tool_name == 'AskUserQuestion' or p.kind == 'ask_question' then
     ask_questions(s, p, finish)
   elseif p.tool_name == 'ExitPlanMode' then
     ask_plan(s, p, finish)
@@ -299,7 +321,7 @@ end
 ---@param s table Session
 function M.answer(s)
   if #s.pending_permissions == 0 then
-    return vim.notify('Agent-IDE: Claude is not asking anything here', vim.log.levels.INFO)
+    return vim.notify(('Agent-IDE: %s is not asking anything here'):format(label_of(s)), vim.log.levels.INFO)
   end
   if active then
     local float = false

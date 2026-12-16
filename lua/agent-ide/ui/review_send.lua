@@ -58,9 +58,12 @@ function M.valid_session(root, project, opts)
   local id = review.session(root)
   if not id then return nil end
   local m = meta_of(sessions_of(project), id)
-  if m then return { id = id, title = m.title, cwd = m.cwd, path = m.path } end
+  if m then
+    return { id = id, title = m.title, cwd = m.cwd, path = m.path, agent = m.agent,
+      agent_session_id = m.agent_session_id, external = m.external }
+  end
   local s = session_mod().get(id)
-  if s then return { id = id, title = s.title, cwd = s.cwd, path = s.path } end
+  if s then return { id = id, title = s.title, cwd = s.cwd, path = s.path, agent = s.agent } end
   local d = drawer()
   if opts and opts.drop and d and d.state().scanned then review.set_session(root, nil) end
   return nil
@@ -163,7 +166,8 @@ end
 local function target_session(root, project)
   local t = M.valid_session(root, project)
   if not t then return nil end
-  return session_mod().open({ id = t.id, cwd = t.cwd or root, path = t.path, title = t.title }), name_of(t.id, t.title)
+  return session_mod().open({ id = t.id, cwd = t.cwd or root, path = t.path, title = t.title,
+    agent = t.agent, agent_session_id = t.agent_session_id, external = t.external }), name_of(t.id, t.title)
 end
 
 local function ids_of(comments)

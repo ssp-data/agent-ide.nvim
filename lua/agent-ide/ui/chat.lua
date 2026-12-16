@@ -86,12 +86,14 @@ local function winbar_text(s, project, width)
   -- the size of the conversation (the input of its last request), beside the model
   local ctx = not away and s.context_tokens and ('~' .. require('agent-ide.claude.usage').fmt(s.context_tokens)) or nil
   local queued = #s.queue > 0 and ('queued:' .. #s.queue) or nil
+  local agent_tag = (s.agent and s.agent ~= 'claude') and (require('agent-ide.agents').tag(s.agent) or s.agent) or nil
   local name = one_line(project and project.name or '?')
   local title = one_line(s.title or 'new session')
   local W = vim.fn.strdisplaywidth
   local truncate = require('agent-ide.ui.layout').truncate
   local function lw()
     local n = (st.mark ~= '' and W(st.mark) + 1 or 0) + W(st.word) + (queued and W(SEP) + #queued or 0)
+    if agent_tag then n = n + W(SEP) + W(agent_tag) end
     if name ~= '' then n = n + W(SEP) + W(name) end
     return n
   end
@@ -129,6 +131,7 @@ local function winbar_text(s, project, width)
   if st.mark ~= '' then out[#out + 1] = seg(st.group, st.mark) .. ' ' end
   out[#out + 1] = seg(st.word_group, st.word)
   if queued then out[#out + 1] = SEP .. esc(queued) end
+  if agent_tag then out[#out + 1] = SEP .. seg('AgentIdeAgent', agent_tag) end
   if name ~= '' then out[#out + 1] = SEP .. seg('AgentIdeProject', name) end
   if title then out[#out + 1] = SEP .. esc(title) end
   if model or ctx or mode then
@@ -435,6 +438,7 @@ function M.open(s, project)
     or (type(qcfg) == 'table' and qcfg.open and require('agent-ide.ui.queue'))
   if queue then queue.follow(s) end
   require('agent-ide.ui.jump').touch(s.id)
+  require('agent-ide.status').refresh()
 end
 
 ---The chat buffers of `s` without a window: created when it has none (a review put into its
@@ -564,8 +568,11 @@ end
 ---@param from? integer window
 function M.open_row(m, p, from)
   from = from or api.nvim_get_current_win()
-  local title = require('agent-ide.names').get(m.id) or m.title -- the drawer's scan has Claude's title
-  M.open(session.open({ id = m.id, cwd = m.cwd or p.root or p.key, path = m.path, title = title }), p)
+  local title = require('agent-ide.names').get(m.id) or m.title
+  M.open(session.open({
+    id = m.id, cwd = m.cwd or p.root or p.key, path = m.path, title = title,
+    agent = m.agent, agent_session_id = m.agent_session_id, external = m.external,
+  }), p)
   if api.nvim_win_is_valid(from) then api.nvim_set_current_win(from) end -- open() focuses the prompt
   drawer().reveal(m.id, p.key)
 end

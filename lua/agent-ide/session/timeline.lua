@@ -33,8 +33,18 @@ end
 
 -- The lines a file-changing call adds and removes, by what it sent (not a git diff), and the
 -- first line of the new text (where `gd` puts the cursor).
-local function change_of(name, input)
-  if name == 'Edit' then
+local function change_of(name, input, acp_kind)
+  if name == 'Edit' or name == 'edit_file' or (acp_kind == 'edit' and (input.old_string or input.new_string or input.edits)) then
+    if type(input.edits) == 'table' and #input.edits > 0 then
+      local add, del, first = 0, 0, nil
+      for _, e in ipairs(input.edits) do
+        if type(e) == 'table' then
+          add, del = add + line_count(e.new_string), del + line_count(e.old_string)
+          first = first or first_line(e.new_string)
+        end
+      end
+      return add, del, first
+    end
     return line_count(input.new_string), line_count(input.old_string), first_line(input.new_string)
   elseif name == 'MultiEdit' then
     local add, del, first = 0, 0, nil
@@ -45,14 +55,18 @@ local function change_of(name, input)
       end
     end
     return add, del, first
-  elseif name == 'Write' then
+  elseif name == 'Write' or name == 'write_file' then
     return line_count(input.content), 0, first_line(input.content)
   elseif name == 'NotebookEdit' then
     return line_count(input.new_source), 0, nil
   end
+  return 0, 0, nil
 end
 
-local FILE_TOOLS = { Edit = 'file_path', MultiEdit = 'file_path', Write = 'file_path', NotebookEdit = 'notebook_path' }
+local FILE_TOOLS = {
+  Edit = 'file_path', MultiEdit = 'file_path', Write = 'file_path', NotebookEdit = 'notebook_path',
+  edit_file = 'file_path', write_file = 'file_path',
+}
 
 local function new_summary() return { files = 0, add = 0, del = 0, docs = 0, commits = 0, failed = 0, web = 0 } end
 local function new_counts() return { file = 0, doc = 0, plan = 0, commit = 0, failed = 0, web = 0 } end
@@ -95,11 +109,11 @@ function M.build(events, opts)
       local input, name = ev.input, ev.name
       local res = results[ev.id]
       local failed = res ~= nil and res.is_error == true
-      local key = FILE_TOOLS[name]
+      local key = FILE_TOOLS[name] or (ev.acp_kind == 'edit' and 'file_path' or nil)
       if key and str(input[key]) and not failed then
         local path = input[key]
-        local add, del, first = change_of(name, input)
-        local kind = (name == 'Write' and path:match('%.md$')) and 'doc' or 'file'
+        local add, del, first = change_of(name, input, ev.acp_kind)
+        local kind = ((name == 'Write' or name == 'write_file') and path:match('%.md$')) and 'doc' or 'file'
         local row = by_path[path]
         if row then
           row.add, row.del = row.add + add, row.del + del
@@ -116,7 +130,7 @@ function M.build(events, opts)
       elseif not ev.sidechain then
         if name == 'ExitPlanMode' then
           add_row({ kind = 'plan', event = i, label = 'plan: ' .. (first_line(input.plan) or '') })
-        elseif name == 'Bash' then
+        elseif name == 'Bash' or name == 'run_command' or ev.acp_kind == 'execute' then
           local command = str(input.command) or ''
           local hash, subject
           if res and not failed and command:find('git%s+commit') then
@@ -127,9 +141,9 @@ function M.build(events, opts)
           elseif failed then
             add_row({ kind = 'failed', event = i, label = str(input.description) or first_line(command) or 'command' })
           end
-        elseif name == 'WebFetch' and str(input.url) then
+        elseif (name == 'WebFetch' or ev.acp_kind == 'fetch') and str(input.url) then
           add_row({ kind = 'web', event = i, url = input.url, label = (input.url:gsub('^%a[%w+.-]*://', '')) })
-        elseif name == 'WebSearch' and str(input.query) then
+        elseif (name == 'WebSearch' or name == 'search_web' or ev.acp_kind == 'search') and str(input.query) then
           add_row({ kind = 'web', event = i, label = input.query })
         end
       end

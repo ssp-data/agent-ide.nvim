@@ -18,11 +18,15 @@ local function notify(msg, level) vim.notify(msg, level or vim.log.levels.INFO) 
 -- The Session of a drawer session row (made like `<CR>` makes it; it starts nothing).
 local function session_of(node)
   local m, p = node.session, node.project
-  return require('agent-ide.session').open({ id = m.id, cwd = m.cwd or p.root or p.key, path = m.path, title = m.title })
+  return require('agent-ide.session').open({
+    id = m.id, cwd = m.cwd or p.root or p.key, path = m.path, title = m.title,
+    agent = m.agent, agent_session_id = m.agent_session_id, external = m.external,
+  })
 end
 
--- Another Claude runs the session of `node` (a Session's own check, else the live map).
+-- Another Claude runs the session of `node` (only Claude sessions have external live detection).
 local function elsewhere(node)
+  if node.session.agent and node.session.agent ~= 'claude' then return false end
   local s = require('agent-ide.session').get(node.session.id)
   if s then return s:_elsewhere() end
   return require('agent-ide.live').fresh()[node.session.id] ~= nil

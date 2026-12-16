@@ -26,6 +26,7 @@ local GROUPS = {
   AgentIdeFailed = { fg = '#f7768e', ctermfg = 204 }, -- red; its status level stays 3 (review)
   AgentIdeMissing = M.dim,
   AgentIdeAge = M.dim,
+  AgentIdeAgent = { link = 'Type' }, -- short agent tag (`agy ·`) on non-Claude rows & chat winbar
   AgentIdeSection = { link = 'Directory' },
   AgentIdeAnswerMark = { link = 'AgentIdeLevel1' }, -- the ● before Claude's own text in a transcript (green)
   -- the removed and added lines of an Edit fold in a transcript (red, green)

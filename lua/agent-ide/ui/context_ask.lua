@@ -29,6 +29,12 @@ function M.before_resume(s, cb)
   if not t or cfg().confirm_resume == false then return vim.schedule(function() cb('send') end) end
   require('agent-ide.session.context').refresh(s, function(tokens)
     if not tokens or tokens < t then return cb('send') end
+    if s.capabilities and not s.capabilities.compact then
+      local choice = vim.fn.confirm(
+        ('Resuming this session reads its whole conversation again: ~%s tokens.'):format(usage.fmt(tokens)),
+        '&Send\nCa&ncel', 1)
+      return cb(choice == 1 and 'send' or 'cancel')
+    end
     local choice = vim.fn.confirm(
       ('Resuming this session reads its whole conversation again: ~%s tokens (uncached after a pause).\n'
         .. 'Compact first costs that same read once; every turn after it is smaller.'):format(usage.fmt(tokens)),
@@ -47,7 +53,7 @@ function M.before_park(s, opts, cb)
   local tokens = s.context_tokens
   local between = s.state ~= 'busy' and s.state ~= 'waiting'
   if (opts and opts.no_ask) or not t or cfg().compact_before_park == false or not between
-    or not s:_alive() or not tokens or tokens < t then
+    or not s:_alive() or not tokens or tokens < t or (s.capabilities and not s.capabilities.compact) then
     return cb('park')
   end
   local choice = vim.fn.confirm(
@@ -82,8 +88,13 @@ end
 ---@param s table Session
 ---@param opts? { then_park?: boolean }
 function M.compact(s, opts)
+  local label = s.adapter and s.adapter.label or 'Claude'
+  if s.capabilities and not s.capabilities.compact then
+    return notify(('%s does not support /compact through ACP yet; use gT for native /compact'):format(label),
+      vim.log.levels.INFO)
+  end
   if require('agent-ide.ui.handoff').away(s) then
-    return notify('cannot compact: the session is open in native Claude (tmux pane)', vim.log.levels.WARN)
+    return notify(('cannot compact: the session is open in native %s (tmux pane)'):format(label), vim.log.levels.WARN)
   end
   local running = s.state == 'busy' or s.state == 'waiting'
   local ok, reason = s:send('/compact')

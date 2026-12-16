@@ -34,24 +34,27 @@ function M.backend() return index.backend() end
 function M.search(params, cb)
   hook()
   params = vim.tbl_extend('keep', params, { projects_dir = projects_dir() })
+  local acp_search = require('agent-ide.agents.search')
+  local function with_acp(result)
+    acp_search.search(params, function(acp_hits, acp_n)
+      cb(acp_search.merge(result, acp_hits, acp_n, params))
+    end)
+  end
   local function fallback()
-    search_lua.search(params, cb)
+    search_lua.search(params, with_acp)
   end
   if M.backend() ~= 'helper' then return fallback() end
   helper.request('search', params, function(err, result)
     if err then return fallback() end
     result.backend, result.limited = 'helper', false
     result.hits = result.hits or {}
-    cb(result)
+    with_acp(result)
   end)
 end
 
----The turn of the event `event` (1-based) of a transcript, as `first` (index of its first event)
----and `events`; `nil` when the transcript does not have that event.
----@param path string
----@param event integer
----@param cb fun(first: integer|nil, events: table[]|nil)
 function M.context(path, event, cb)
+  local acp_search = require('agent-ide.agents.search')
+  if acp_search.is_log_path(path) then return acp_search.context(path, event, cb) end
   local function from_history()
     lua_scan.history(path, function(events)
       if event < 1 or event > #events then return cb(nil, nil) end
@@ -96,6 +99,7 @@ function M._reset()
   listeners = {}
   hooked = false
   search_lua._reset()
+  require('agent-ide.agents.search')._reset()
 end
 
 return M

@@ -119,7 +119,10 @@ function M.open(hit, m, query)
   end
   local session = require('agent-ide.session')
   local p = m and m.by_id[hit.session]
-  local s = session.open({ id = hit.session, cwd = hit.cwd or (p and (p.root or p.key)), path = hit.path, title = hit.title })
+  local s = session.open({
+    id = hit.session, cwd = hit.cwd or (p and (p.root or p.key)), path = hit.path, title = hit.title,
+    agent = hit.agent, agent_session_id = hit.agent_session_id,
+  })
   chat.open(s, p or chat.project_of(s))
   local tbuf = chat.buffers(s)
   local focus = api.nvim_get_current_win()

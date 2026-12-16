@@ -104,7 +104,9 @@ function M.send(c, given)
     end
   end
   if require('agent-ide.ui.handoff').away(c.s) then
-    notify('Agent-IDE: this session is open in native Claude (tmux pane); quit it there to continue here', vim.log.levels.WARN)
+    local label = c.s.adapter and c.s.adapter.label or 'Claude'
+    notify(('Agent-IDE: this session is open in native %s (tmux pane); quit it there to continue here'):format(label),
+      vim.log.levels.WARN)
     return finish(given, false)
   end
   if c.loading then
@@ -120,7 +122,7 @@ function M.send(c, given)
   -- (the cached map may be old): two Claudes must never drive one session. The text stays in
   -- the prompt meanwhile (typing goes on); what the prompt holds when the answer comes is sent.
   -- (A session the polled map lists as elsewhere is refused at once, below.)
-  if not c.live_checked and c.s:needs_start() and not c.s:_elsewhere() then
+  if not c.live_checked and c.s.capabilities.live and c.s:needs_start() and not c.s:_elsewhere() then
     if c.checking then -- one question at a time; the answer sends the prompt
       if given then notify('Agent-IDE: not sent: checking where this session runs; send again', vim.log.levels.WARN) end
       return finish(given, false)
@@ -176,7 +178,7 @@ function M.send(c, given)
   -- A send that resumes a session from its transcript reads the whole conversation again: from
   -- `context.threshold` tokens on it asks first (Send / Compact first / Cancel). The text stays
   -- in the prompt meanwhile; what changed under the question is not sent.
-  if c.s:needs_start() and (c.s.sent_before or c.s:_has_transcript()) then
+  if c.s.capabilities.resume and c.s:needs_start() and (c.s.sent_before or c.s:_has_transcript()) then
     if c.asking then return finish(given, false) end
     c.asking = true
     local pbuf, tick = c.pbuf, valid_buf(c.pbuf) and api.nvim_buf_get_changedtick(c.pbuf) or nil

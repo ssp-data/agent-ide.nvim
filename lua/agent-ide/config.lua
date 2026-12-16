@@ -22,6 +22,26 @@ defaults = function()
       modes = { 'manual', 'acceptEdits', 'auto' }, default_mode = nil,
       -- nil: the models Claude Code offers; a list of strings: exactly those
       models = nil },
+    -- Agents available in addition to `claude` (ACP agents). Set an entry to `false` to hide it.
+    agents = {
+      claude = {},
+      agy = {
+        kind = 'acp',
+        cmd = { 'agy', 'acp' },
+        label = 'Antigravity',
+        tag = 'agy',
+        fs = 'cwd',
+        native_cmd = { 'agy', '--resume' },
+        modes = { 'default', 'accept-edits', 'auto' },
+        default_mode = 'default',
+        compact = false,
+        discover = true,
+        quota_cmd = { 'agy', 'usage', '--json' },
+      },
+    },
+    -- nil: remember the last agent chosen with <leader>A / :AgentsNew (starts as 'claude');
+    -- set to 'claude' or 'agy' to pin it
+    default_agent = nil,
     tcd = true,
     -- 'all' (every project) or 'project' (the git repository of Neovim's working directory):
     -- what the drawer, search, <leader>an and the footer show at start; `:Agents all|project`
@@ -77,6 +97,7 @@ defaults = function()
         legend = { 'gL', '<leader>aL' }, close_tmux = 'X',
         folder = 'K', -- which folder the row stands for (the git root, the session's folder)
         add_folder = 'A', -- pick a folder (drawer.folders) and start a new session there
+        new_agent = '<leader>A', -- pick an agent and start a new session in the row's project
         next_session = ']s', prev_session = '[s', -- open the next / previous session of the project
         next_active = ']a', prev_active = '[a' }, -- the next / previous active session of any project
       -- drawer, on prompt rows (elsewhere these keys keep their normal meaning)
@@ -115,11 +136,14 @@ defaults = function()
     -- Prompts: Claude's commands and skills (read only), the library of templates and per-project
     -- saved prompts. nil dirs: stdpath('data') .. '/agent-ide/library' and '/agent-ide/prompts'
     prompts = { library_dir = nil, saved_dir = nil, command_dirs = { '~/.claude/commands' },
-      skill_dirs = { '~/.claude/skills' }, project_dirs = true },
-    -- footer quota: `file` (nil: off) is a JSON file another tool writes,
+      skill_dirs = { '~/.claude/skills', '~/.agents/skills', '~/.gemini/antigravity-cli/skills' },
+      project_dirs = true },
+    -- footer quota: `file` (nil: off) is a JSON file another tool writes (or a map per agent,
+    -- e.g. `{ claude = '...', agy = '...' }`; when `file` ends in `claude.json`, non-Claude
+    -- agents automatically check `<dir>/<agent>.json` beside it),
     -- { "limits": [ { "label", "percent" (fraction used), "resetsAt" } ], "updatedAt" }; when it is
     -- readable and fresh (30 min) the footer shows those limits instead of its own
-    quota = { file = nil },
+    quota = { file = nil, files = nil },
     -- deleted sessions (`D` in the drawer) stay in stdpath('data')/agent-ide/trash until
     -- `:AgentsTrash empty`; keep_days (nil: keep) purges older ones at setup
     trash = { keep_days = nil },
