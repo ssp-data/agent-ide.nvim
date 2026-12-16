@@ -40,12 +40,24 @@ local HELP = {
   { 'diff', 'transcript: on an Edit/Write fold, the branch diff of its file' },
 }
 
-function M.help()
+function M.help(s)
   local keys = M.keys()
   local rows = {}
   for _, h in ipairs(HELP) do
     local k = keylist.label(keys[h[1]])
     if k then rows[#rows + 1] = { key = k, desc = h[2] } end
+  end
+  if s and s.agent and s.agent ~= 'claude' and s.capabilities then
+    local label = s.adapter and s.adapter.label or s.agent
+    local missing = {}
+    if not s.capabilities.compact then missing[#missing + 1] = '/compact (use gT for native /compact)' end
+    if not s.capabilities.modes then missing[#missing + 1] = 'permission modes' end
+    if not s.capabilities.models then missing[#missing + 1] = 'model switching' end
+    if not s.capabilities.native then missing[#missing + 1] = 'native tmux hand-off' end
+    if #missing > 0 then
+      rows[#rows + 1] = { heading = label .. ' limits through ACP' }
+      rows[#rows + 1] = { key = '—', desc = 'not offered: ' .. table.concat(missing, '; ') }
+    end
   end
   local all = config.get().keys
   if type(all) == 'table' and keylist.label(all.next_waiting) then
@@ -78,7 +90,7 @@ function M.map(c, buf, is_transcript, act)
   map('n', keys.send_alt, function() act.send(c) end, 'send prompt')
   map('n', keys.interrupt, function() act.interrupt(c) end, 'interrupt')
   map('n', keys.prompt, function() act.focus_prompt(c, false) end, 'focus prompt')
-  map('n', keys.help, M.help, 'chat help')
+  map('n', keys.help, function() M.help(c.s) end, 'chat help')
   map('n', keys.answer, function() require('agent-ide.ui.permission').answer(c.s) end, 'answer Claude')
   map('n', keys.mode, function() require('agent-ide.ui.mode').cycle(c.s) end, 'next permission mode')
   map('n', keys.plan, function() require('agent-ide.ui.mode').toggle_plan(c.s) end, 'toggle plan mode')

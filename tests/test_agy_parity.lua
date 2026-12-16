@@ -1,0 +1,347 @@
+-- Full-parity tests for Antigravity CLI (`agy`) via ACP: two-step model+thinking picker,
+-- modes+plan toggle, ask_question & permissions in ask_float, Edit diffs/Timeline/Activity,
+-- drawer `<leader>A` & tags, native handoff, external session discovery & session/load,
+-- ACP keepers (state + detach/reattach), ACP search, and `agy usage --json` footer quota.
+local config = require('agent-ide.config')
+local session = require('agent-ide.session')
+local mode_ui = require('agent-ide.ui.mode')
+local render = require('agent-ide.transcript.render')
+local timeline = require('agent-ide.session.timeline')
+local activity = require('agent-ide.session.activity')
+local tree = require('agent-ide.ui.tree')
+local handoff = require('agent-ide.ui.handoff')
+local kstate = require('agent-ide.keeper.state')
+local discover = require('agent-ide.agents.acp.discover')
+local quota = require('agent-ide.agents.quota')
+local status = require('agent-ide.status')
+local log_mod = require('agent-ide.agents.log')
+local search = require('agent-ide.index.search')
+local acp = dofile(vim.fn.getcwd() .. '/tests/acp.lua')
+local eq = MiniTest.expect.equality
+
+local dir, orig_notify, orig_select, notes
+
+local function wait(pred, ms) return vim.wait(ms or 5000, pred, 10) end
+
+local T = MiniTest.new_set({ hooks = {
+  pre_case = function()
+    config.setup({ helper = { enabled = false }, keeper = { enabled = false } })
+    notes = {}
+    orig_notify = vim.notify
+    orig_select = vim.ui.select
+    vim.notify = function(msg, level) notes[#notes + 1] = { msg = msg, level = level } end
+    dir = vim.uv.fs_realpath(vim.fn.tempname()) or vim.fn.tempname()
+    vim.fn.mkdir(dir, 'p')
+    vim.fn.delete(log_mod.dir(), 'rf')
+    discover._reset()
+    quota._reset()
+    search._reset()
+    status._reset()
+  end,
+  post_case = function()
+    for _, s in ipairs(session.all()) do
+      if s.log then vim.wait(2000, function() return s.log:idle() end, 10) end
+    end
+    session._reset()
+    vim.notify = orig_notify
+    vim.ui.select = orig_select
+    vim.uv.os_unsetenv('FAKE_ACP_LOG')
+    discover._reset()
+    quota._reset()
+    search._reset()
+    status._reset()
+    config.setup({})
+    vim.fn.delete(dir, 'rf')
+    vim.fn.delete(log_mod.dir(), 'rf')
+  end,
+} })
+
+local function agy_script(steps, extra)
+  local cmd, lg = acp.cmd(steps)
+  config.setup({
+    helper = { enabled = false },
+    keeper = { enabled = false },
+    agents = {
+      agy = vim.tbl_extend('force', {
+        kind = 'acp', cmd = cmd, label = 'Antigravity', tag = 'agy',
+        native_cmd = { 'agy', '--resume' },
+        modes = { 'default', 'accept-edits', 'auto' }, default_mode = 'default',
+        compact = false, discover = true,
+      }, extra or {}),
+    },
+  })
+  return lg
+end
+
+local function agy_config_options(model, thought, with_thought)
+  local opts = {
+    { id = 'model', category = 'model', type = 'select', currentValue = model, options = {
+      { value = 'gemini-4-neon', name = 'Gemini 4 Neon' },
+      { value = 'gemini-4-hydrogen', name = 'Gemini 4 Hydrogen' },
+      { value = 'gemini-pro-orchestrator', name = 'Orchestrator' },
+    } },
+    { id = 'mode', category = 'mode', type = 'select', currentValue = 'default', options = {
+      { value = 'default', name = 'Default' },
+      { value = 'accept-edits', name = 'Accept edits' },
+      { value = 'auto', name = 'Auto' },
+      { value = 'plan', name = 'Plan' },
+    } },
+  }
+  if with_thought ~= false then
+    table.insert(opts, 2, { id = 'thought_level', category = 'thought_level', type = 'select', currentValue = thought or 'high', options = {
+      { value = 'low', name = 'Low' }, { value = 'medium', name = 'Medium' }, { value = 'high', name = 'High' }, { value = 'xhigh', name = 'Extra' },
+    } })
+  end
+  return opts
+end
+
+T['two-step <leader>M picker: model -> thinking level when offered; 1 step for Orchestrator'] = function()
+  local lg = agy_script(acp.flat(
+    { expect = '"initialize"' }, { respond = acp.init_result() },
+    { expect = '"session/new"' }, { respond = { sessionId = 'agy-1', configOptions = agy_config_options('gemini-4-neon', 'high', true) } },
+    { expect = '"session/prompt"' }, acp.chunk('ok'), acp.end_turn(),
+    -- switch to hydrogen (has thought_level)
+    { expect = '"session/set_config_option"' }, { respond = { configOptions = agy_config_options('gemini-4-hydrogen', 'high', true) } },
+    -- pick thought_level = low
+    { expect = '"session/set_config_option"' }, { respond = { configOptions = agy_config_options('gemini-4-hydrogen', 'low', true) } },
+    -- switch to orchestrator (no thought_level)
+    { expect = '"session/set_config_option"' }, { respond = { configOptions = agy_config_options('gemini-pro-orchestrator', nil, false) } }
+  ))
+  local s = session.open({ cwd = dir, agent = 'agy' })
+  s:send('hi')
+  assert(wait(function() return s.state == 'done' end))
+  eq({ s.model, s.thought_level, s.capabilities.thought_level }, { 'gemini-4-neon', 'high', true })
+
+  -- Step 1 + Step 2 for Hydrogen -> Low
+  local prompts = {}
+  vim.ui.select = function(items, opts, cb)
+    prompts[#prompts + 1] = opts.prompt
+    if opts.prompt == 'Model' then
+      cb(items[2]) -- gemini-4-hydrogen
+    else
+      cb(items[1]) -- low
+    end
+  end
+  local picked
+  mode_ui.pick_model(s, function(v) picked = v end)
+  assert(wait(function() return picked ~= nil and s.thought_level == 'low' end))
+  eq(prompts, { 'Model', 'Thinking level (Gemini 4 Hydrogen)' })
+  eq(picked, 'gemini-4-hydrogen (low)')
+  eq({ s.model, s.thought_level }, { 'gemini-4-hydrogen', 'low' })
+  local mlabel = mode_ui.labels(s)
+  eq(mlabel, 'gemini 4 hydrogen (low)')
+
+  -- Orchestrator has no thought_level: finishes in 1 step
+  prompts, picked = {}, nil
+  vim.ui.select = function(items, opts, cb)
+    prompts[#prompts + 1] = opts.prompt
+    cb(items[3]) -- orchestrator
+  end
+  mode_ui.pick_model(s, function(v) picked = v end)
+  assert(wait(function() return picked ~= nil end))
+  eq(prompts, { 'Model' })
+  eq(picked, 'gemini-pro-orchestrator')
+  eq({ s.model, s.thought_level, s.capabilities.thought_level }, { 'gemini-pro-orchestrator', nil, false })
+  local ins = acp.ins(lg)
+  eq(ins[4].params, { sessionId = 'agy-1', configId = 'model', value = 'gemini-4-hydrogen' })
+  eq(ins[5].params, { sessionId = 'agy-1', configId = 'thought_level', value = 'low' })
+  eq(ins[6].params, { sessionId = 'agy-1', configId = 'model', value = 'gemini-pro-orchestrator' })
+end
+
+T['modes cycle (<S-Tab>) and plan toggle (<leader>am) + compact disabled notice on agy'] = function()
+  local lg = agy_script(acp.flat(
+    { expect = '"initialize"' }, { respond = acp.init_result() },
+    { expect = '"session/new"' }, { respond = { sessionId = 'agy-2', configOptions = agy_config_options('gemini-4-neon', 'high', true) } },
+    { expect = '"session/prompt"' }, acp.chunk('ok'), acp.end_turn(),
+    { expect = '"session/set_config_option"' }, { respond = { configOptions = agy_config_options('gemini-4-neon', 'high', true) } },
+    { expect = '"session/set_config_option"' }, { respond = { configOptions = agy_config_options('gemini-4-neon', 'high', true) } },
+    { expect = '"session/set_config_option"' }, { respond = { configOptions = agy_config_options('gemini-4-neon', 'high', true) } }
+  ))
+  local s = session.open({ cwd = dir, agent = 'agy' })
+  s:send('hi')
+  assert(wait(function() return s.state == 'done' end))
+  eq({ s.mode, s.capabilities.plan, s.capabilities.compact }, { 'manual', true, false })
+  mode_ui.cycle(s)
+  assert(wait(function() return s.mode == 'accept-edits' end))
+  mode_ui.toggle_plan(s)
+  assert(wait(function() return s.mode == 'plan' end))
+  mode_ui.toggle_plan(s)
+  assert(wait(function() return s.mode == 'accept-edits' end))
+  -- compact gives honest notice without hanging
+  require('agent-ide.ui.context_ask').compact(s)
+  eq(notes[#notes].msg:find('does not support /compact', 1, true) ~= nil, true)
+  local ins = acp.ins(lg)
+  eq(ins[4].params.value, 'accept-edits')
+  eq(ins[5].params.value, 'plan')
+  eq(ins[6].params.value, 'accept-edits')
+end
+
+T['transcript Edit diff folds, Antigravity heading, Timeline, and Activity Todos/Subagents'] = function()
+  local events = {
+    { kind = 'prompt', text = 'fix it', ts = 1000 },
+    { kind = 'tool_call', id = 't1', name = 'edit_file', acp_kind = 'edit', ts = 1001,
+      input = { file_path = dir .. '/a.lua', old_string = 'old\nline', new_string = 'new\nline\nextra' } },
+    { kind = 'tool_result', id = 't1', text = 'ok', is_error = false, ts = 1002 },
+    { kind = 'tool_call', id = 't2', name = 'write_file', acp_kind = 'edit', ts = 1003,
+      input = { file_path = dir .. '/spec.md', content = '# Spec\nbody' } },
+    { kind = 'tool_result', id = 't2', text = 'ok', is_error = false, ts = 1004 },
+    { kind = 'tool_call', id = 't3', name = 'run_command', acp_kind = 'execute', ts = 1005,
+      input = { command = 'git commit -m "done"', description = 'Commit' } },
+    { kind = 'tool_result', id = 't3', text = '[main abc1234] done', is_error = false, ts = 1006 },
+    { kind = 'tool_call', id = 't4', name = 'run_command', acp_kind = 'execute', ts = 1007,
+      input = { command = 'make test', description = 'Run tests' } },
+    { kind = 'tool_result', id = 't4', text = 'failed', is_error = true, ts = 1008 },
+    { kind = 'tool_call', id = 't5', name = 'search_web', acp_kind = 'search', ts = 1009,
+      input = { query = 'neovim acp' } },
+    { kind = 'tool_result', id = 't5', text = 'hits', is_error = false, ts = 1010 },
+    { kind = 'tool_call', id = 't6', name = 'update_steps', ts = 1011,
+      input = { steps = { { title = 'Step A', status = 'done' }, { title = 'Step B', status = 'in_progress' } } } },
+    { kind = 'tool_call', id = 't7', name = 'invoke_subagent', ts = 1012,
+      input = { Role = 'Researcher', Prompt = 'check docs' } },
+    { kind = 'tool_result', id = 't7', text = 'found', is_error = false, ts = 1013 },
+    { kind = 'text', text = 'All done.', ts = 1014 },
+  }
+  local out = render.render(events, { agent_label = 'Antigravity' })
+  eq(vim.tbl_contains(out.lines, '## Antigravity'), true)
+  eq(#out.edits, 1) -- edit_file starts open as an Edit fold
+  eq(#out.added > 0 and #out.removed > 0 and #out.commands > 0, true)
+
+  local tl = timeline.build(events, { cwd = dir })
+  eq(tl.summary, { files = 1, add = 3, del = 2, docs = 1, commits = 1, failed = 1, web = 1 })
+  eq(tl.entries[1].rows[1].kind, 'file')
+  eq(tl.entries[1].rows[2].kind, 'doc')
+  eq(tl.entries[1].rows[3].kind, 'commit')
+  eq(tl.entries[1].rows[4].kind, 'failed')
+  eq(tl.entries[1].rows[5].kind, 'web')
+  eq(tl.entries[1].rows[6], { kind = 'outcome', event = 15, label = 'All done.' })
+
+  local act = activity.replay(events)
+  eq(act.todos, { { text = 'Step A', status = 'completed' }, { text = 'Step B', status = 'in_progress' } })
+  local ags = activity.agents(act)
+  eq({ #ags, ags[1].kind, ags[1].status }, { 1, 'Researcher', 'done' })
+end
+
+T['drawer tag, native agy --resume handoff, and ACP keeper state machine'] = function()
+  local proj = { { key = dir, name = 'demo', root = dir, is_git = true, activity = 100, sessions = {
+    { id = 's1', agent = 'claude', title = 'Claude chat', activity = 100 },
+    { id = 's2', agent = 'agy', title = 'Agy chat', activity = 100 },
+  } } }
+  local t = tree.build(proj, function() return 'parked' end, { [dir] = true }, 100, { open = '▾', closed = '▸', parked = '○' })
+  local claude_line, agy_line
+  for i, n in ipairs(t.nodes) do
+    if n.type == 'session' and n.session.id == 's1' then claude_line = t.lines[i] end
+    if n.type == 'session' and n.session.id == 's2' then agy_line = t.lines[i] end
+  end
+  eq(claude_line:find('Claude chat', 1, true) ~= nil and claude_line:find('claude ·', 1, true) == nil, true)
+  eq(agy_line:find('agy · Agy chat', 1, true) ~= nil, true)
+
+  -- native handoff command uses agy --resume <agent_session_id> without stripping ANTHROPIC_API_KEY
+  local s = session.open({ cwd = dir, agent = 'agy', agent_session_id = 'agy-ext-9' })
+  local cmd = handoff.pane_command(s, 'ch1')
+  eq(cmd:find('agy', 1, true) ~= nil and cmd:find('--resume', 1, true) ~= nil and cmd:find('agy-ext-9', 1, true) ~= nil, true)
+  eq(cmd:find('ANTHROPIC_API_KEY', 1, true), nil)
+
+  -- ACP keeper state transitions
+  local st = kstate.new('acp')
+  eq(st.state, 'idle')
+  eq(kstate.step(st, 'in', '{"jsonrpc":"2.0","id":3,"method":"session/prompt","params":{}}'), true)
+  eq(st.state, 'busy')
+  eq(kstate.step(st, 'out', '{"jsonrpc":"2.0","id":"a1","method":"session/request_permission","params":{}}'), true)
+  eq(st.state, 'waiting')
+  eq(kstate.step(st, 'in', '{"jsonrpc":"2.0","id":"a1","result":{}}'), true)
+  eq(st.state, 'busy')
+  eq(kstate.step(st, 'out', '{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn"}}'), true)
+  eq({ st.state, kstate.ends_turn('', st) }, { 'idle', true })
+end
+
+T['external session discovery + session/load import + ACP search + agy quota footer'] = function()
+  local lg = agy_script(acp.flat(
+    { expect = '"initialize"' },
+    { respond = { protocolVersion = 1, agentCapabilities = { loadSession = true, sessionCapabilities = { load = {}, resume = {}, list = {} } } } },
+    { expect = '"session/load"' },
+    { update = { sessionUpdate = 'session_info_update', title = 'External Agy Chat' } },
+    { update = { sessionUpdate = 'user_message_chunk', content = { type = 'text', text = 'find zebra bug' } } },
+    { update = { sessionUpdate = 'agent_message_chunk', content = { type = 'text', text = 'Fixed the zebra bug.' } } },
+    { update = { sessionUpdate = 'usage_update', used = 15000, size = 1048576 } },
+    { respond = { configOptions = agy_config_options('gemini-4-neon', 'medium', true) } }
+  ))
+  local m = discover.parse_entry('agy', { sessionId = 'ext-sid-42', cwd = dir, title = 'External Agy Chat', updatedAt = '2026-12-16T18:00:00Z' })
+  eq({ m.id, m.agent, m.agent_session_id, m.external }, { 'ext-sid-42', 'agy', 'ext-sid-42', true })
+  local s = session.open({ id = m.id, cwd = dir, agent = 'agy', agent_session_id = m.agent_session_id, external = true, title = m.title })
+  local done = false
+  s:load(function() done = true end)
+  assert(wait(function() return done end))
+  assert(wait(function() return s.log and s.log:idle() end))
+  eq({ s.external, s.context_tokens, s.thought_level }, { false, 15000, 'medium' })
+  eq(vim.tbl_map(function(e) return e.kind end, s.events), { 'prompt', 'text' })
+  eq({ s.events[1].text, s.events[2].text }, { 'find zebra bug', 'Fixed the zebra bug.' })
+  eq(acp.ins(lg)[2].method, 'session/load')
+
+  -- ACP search finds the imported session (prompt + answer) and loads its context turn
+  local res
+  search.search({ query = 'zebra', projects_dir = dir .. '/empty-claude' }, function(r) res = r end)
+  assert(wait(function() return res ~= nil end))
+  eq(#res.hits >= 2, true)
+  eq(res.hits[1].agent, 'agy')
+  local ctx_first, ctx_evs
+  search.context(res.hits[1].path, res.hits[1].event or 1, function(f, e) ctx_first, ctx_evs = f, e end)
+  assert(wait(function() return ctx_first ~= nil end))
+  eq({ ctx_first, #ctx_evs }, { 1, 2 })
+
+  -- agy usage --json parsing & statusline quota display when focused on agy
+  local sample = vim.json.encode({
+    command = { name = 'usage', data = { groups = {
+      { name = 'Gemini Models', buckets = {
+        { window = '5h', remaining_fraction = 0.80, reset_time = '2026-12-16T22:00:00Z' },
+        { window = 'weekly', remaining_fraction = 0.90, reset_time = '2026-12-23T18:00:00Z' },
+      } },
+    } } },
+  })
+  local wins = quota.parse_agy(sample)
+  eq(math.floor(wins.five_hour.utilization * 100 + 0.5), 20)
+  eq(math.floor(wins.seven_day.utilization * 100 + 0.5), 10)
+  quota._set('agy', wins, 1000)
+  status._src.now = function() return 1010 end
+  status._src.current = function() return s end
+  local line = status.statusline()
+  eq(line:find('5h', 1, true) ~= nil and line:find('20%%', 1, true) ~= nil, true)
+  eq(line:find('week', 1, true) ~= nil and line:find('10%%', 1, true) ~= nil, true)
+end
+
+T['ACP keeper: detach while running, refresh, reattach replays events and continues'] = function()
+  local cmd = acp.cmd(acp.flat(
+    { expect = '"initialize"' }, { respond = acp.init_result() },
+    { expect = '"session/new"' }, { respond = { sessionId = 'agy-k1', configOptions = agy_config_options('gemini-4-neon', 'high', true) } },
+    { expect = '"session/prompt"' }, acp.chunk('first reply'), acp.end_turn(),
+    { expect = '"session/prompt"' }, acp.chunk('second reply'), acp.end_turn()
+  ))
+  config.setup({
+    helper = { enabled = false },
+    keeper = { enabled = true, idle_minutes = 30 },
+    agents = { agy = { kind = 'acp', cmd = cmd, label = 'Antigravity', tag = 'agy', keeper = true } },
+  })
+  local s = session.open({ cwd = dir, agent = 'agy' })
+  eq(s:send('turn one'), true)
+  assert(wait(function() return s.state == 'done' and s.proc and s.proc.keeper == true end, 8000))
+  eq(s.events[#s.events].text, 'first reply')
+  -- Detach as if Neovim quit, then reattach from a brand-new Session object (like a new Neovim)
+  local id = s.id
+  s.proc:detach({})
+  s.proc = nil
+  session._reset()
+  local keeper = require('agent-ide.keeper')
+  local refreshed = false
+  keeper.refresh(function() refreshed = true end)
+  assert(wait(function() return refreshed and keeper.info(id) ~= nil end, 5000))
+  eq({ keeper.info(id).protocol, keeper.info(id).agent, keeper.info(id).agent_session_id }, { 'acp', 'agy', 'agy-k1' })
+  local s2 = session.open({ id = id, cwd = dir, agent = 'agy', path = log_mod.path('agy', id) })
+  local attached = false
+  s2:load(function() attached = true end)
+  assert(wait(function() return attached and s2:_alive() end, 5000))
+  eq(s2:send('turn two'), true)
+  assert(wait(function() return s2.state == 'done' end, 5000))
+  eq(s2.events[#s2.events].text, 'second reply')
+  s2.proc:stop(nil, true)
+end
+
+return T

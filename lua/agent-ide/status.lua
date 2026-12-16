@@ -200,9 +200,25 @@ local function quota_text()
   local now = M._src.now()
   local from_file = file_quota_text(now)
   if from_file then return from_file end
-  if not windows then return '' end
+  local cur = M._src.current()
+  local cur_agent = cur and cur.agent or 'claude'
+  local src_windows, src_updated
+  if cur_agent ~= 'claude' then
+    local ok, qmod = pcall(require, 'agent-ide.agents.quota')
+    if ok and qmod then
+      qmod.maybe_poll(cur_agent)
+      src_windows, src_updated = qmod.get(cur_agent)
+    end
+    if not src_windows then
+      local sq = session.quota(cur_agent)
+      if sq then src_windows, src_updated = sq, now end
+    end
+  else
+    src_windows, src_updated = windows, updated
+  end
+  if not src_windows then return '' end
   local names, overage = {}, {}
-  for name, w in pairs(windows) do
+  for name, w in pairs(src_windows) do
     if type(w) == 'table' and type(w.utilization) == 'number' then
       if name:find('overage', 1, true) then overage[#overage + 1] = name else names[#names + 1] = name end
     end
@@ -213,11 +229,11 @@ local function quota_text()
     if oa ~= ob then return oa < ob end
     return a < b
   end)
-  local age = updated and now - updated
+  local age = src_updated and now - src_updated
   local old = age and age > STALE_SECONDS
   local parts = {}
   for _, name in ipairs(names) do
-    local w = windows[name]
+    local w = src_windows[name]
     parts[#parts + 1] = part(label_of(name), w.utilization, old or (type(w.resets_at) == 'number' and now > w.resets_at))
   end
   if #parts == 0 then return '' end
@@ -367,6 +383,7 @@ function M.snapshot()
       local first = s.pending_permissions and s.pending_permissions[1]
       list[#list + 1] = {
         id = s.id,
+        agent = (s.agent and s.agent ~= 'claude') and s.agent or nil,
         project = vim.fs.basename(s.cwd or ''),
         title = s.title or '',
         state = s.state,

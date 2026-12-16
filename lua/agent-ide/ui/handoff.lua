@@ -35,31 +35,42 @@ local function dq(word) return '"' .. tostring(word):gsub('[\\"$`]', '\\%0') .. 
 ---@param s table Session
 ---@param channel string
 ---@return string
-function M.pane_command(s, channel)
+local function label_of(s) return s and s.adapter and s.adapter.label or 'Claude' end
+
+local function native_argv(s)
+  if s.adapter and s.adapter.native_cmd then return s.adapter.native_cmd(s) end
   local cfg = require('agent-ide.config').get().claude
   local argv = vim.deepcopy(cfg.cmd)
-  -- tmux starts the pane with the server's environment, whose PATH may resolve a bare
-  -- `claude` to a different binary than this Neovim sees (a version manager's wrapper,
-  -- say); run the one this Neovim would run
+  vim.list_extend(argv, { '--resume', s.id })
+  return argv, cfg.strip_api_key == true
+end
+
+function M.pane_command(s, channel)
+  local argv, strip = native_argv(s)
+  argv = vim.deepcopy(argv or {})
   if argv[1] and not argv[1]:find('/', 1, true) then
     local full = vim.fn.exepath(argv[1])
     if full ~= '' then argv[1] = full end
   end
-  vim.list_extend(argv, { '--resume', s.id })
   local words = vim.tbl_map(dq, argv)
-  if cfg.strip_api_key then table.insert(words, 1, 'env -u ANTHROPIC_API_KEY') end
+  if strip then table.insert(words, 1, 'env -u ANTHROPIC_API_KEY') end
   local script = ('trap %s EXIT; trap %s HUP TERM INT; %s'):format(
     dq('tmux wait-for -S ' .. channel), dq('exit 129'), table.concat(words, ' '))
   return 'sh -c ' .. vim.fn.shellescape(script)
 end
 
----True while native Claude in a tmux pane has session `s`.
+---True while native CLI in a tmux pane has session `s`.
 ---@param s table Session
 ---@return boolean
 function M.away(s) return away[s.id] ~= nil end
 
 local function by_hand(s)
-  return ('cd %s && claude --resume %s'):format(vim.fn.shellescape(s.cwd or '.'), s.id)
+  if not s.agent or s.agent == 'claude' then
+    return ('cd %s && claude --resume %s'):format(vim.fn.shellescape(s.cwd or '.'), s.id)
+  end
+  local argv = native_argv(s)
+  local cmd = argv and table.concat(argv, ' ') or (s.agent .. ' --resume ' .. tostring(s.agent_session_id or s.id))
+  return ('cd %s && %s'):format(vim.fn.shellescape(s.cwd or '.'), cmd)
 end
 
 local function cleanup_on_leave()
@@ -107,9 +118,13 @@ end
 -- `<leader>at` while away: take the session back, unless native Claude still runs it (two
 -- Claudes must never drive one session). Asks `claude agents` afresh, not the cached list.
 local function take_back(s)
-  if vim.fn.confirm('Agent-IDE: this session is open in native Claude (tmux pane). Take it back here?',
+  local label = label_of(s)
+  if vim.fn.confirm(('Agent-IDE: this session is open in native %s (tmux pane). Take it back here?'):format(label),
     '&Take back\n&Cancel', 2) ~= 1 then
     return
+  end
+  if s.capabilities and not s.capabilities.live then
+    return finish(s)
   end
   local live = require('agent-ide.live')
   run(require('agent-ide.config').get().live.cmd, function(res)
@@ -124,14 +139,15 @@ local function take_back(s)
   end)
 end
 
----Park `s` (asks first when it is working) and continue it in native Claude. While it is away,
----the same call offers to take it back.
----@param s table Session
----@param on { away: fun(s: table), back: fun(s: table) } `away` once the session is handed
----  over, `back` once it is back here (the caller reloads it from disk)
 function M.start(s, on)
   if away[s.id] then return take_back(s) end
-  if not s.cwd or s.cwd == '' then return notify('cannot continue in native Claude: the session has no folder') end
+  local label = label_of(s)
+  if s.capabilities and not s.capabilities.native then
+    return notify(('%s does not offer native tmux hand-off'):format(label))
+  end
+  local argv, why = native_argv(s)
+  if not argv then return notify(('cannot continue in native %s: %s'):format(label, tostring(why or 'no command'))) end
+  if not s.cwd or s.cwd == '' then return notify(('cannot continue in native %s: the session has no folder'):format(label)) end
   local in_tmux = vim.env.TMUX ~= nil and vim.env.TMUX ~= ''
   s:park(function(parked)
     if not parked or away[s.id] then return end

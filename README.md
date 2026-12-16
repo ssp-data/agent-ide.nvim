@@ -6,7 +6,7 @@ YT Video with demoing the features:
 [![YouTube Video](docs/images/main.webp)](https://www.youtube.com/watch?v=0uQ2r7eiQjE)
 
 > [!NOTE]
-> **Agent-IDE is built for Claude Code.** Every feature here targets the Claude Code CLI on your subscription. Support for other agents (Gemini CLI, opencode, and Codex through Zed's [codex-acp](https://github.com/zed-industries/codex-acp)) exists on the [`acp`](../../tree/acp) branch, via the Agent Client Protocol. That branch is parked for now as I use Claude Code exclusively, but might change later. The architecture is ready for other agents if that changes.
+> **Agent-IDE supports Claude Code and Antigravity CLI (`agy`)** — plus any other agent that speaks the Agent Client Protocol (ACP) such as Gemini CLI, opencode, or Codex via Zed's [codex-acp](https://github.com/zed-industries/codex-acp). Set `default_agent = 'agy'` to default to Antigravity, or use `<leader>A` in the drawer / `:AgentsNew [agent]` to mix Claude and Antigravity sessions side by side in the same projects.
 
 ## Why I built Agent-IDE?
 
@@ -146,6 +146,24 @@ require('agent-ide').setup({
     models = nil,           -- what the model picker offers (nil: every model Claude Code lists; a list
                             -- of names such as { 'opus', 'sonnet' } offers exactly those)
   },
+  -- Additional agents over ACP; set an entry to `false` to hide it.
+  agents = {
+    claude = {},
+    agy = {
+      kind = 'acp',
+      cmd = { 'agy', 'acp' },
+      label = 'Antigravity',
+      tag = 'agy',
+      fs = 'cwd',
+      native_cmd = { 'agy', '--resume' },
+      modes = { 'default', 'accept-edits', 'auto' },
+      default_mode = 'default',
+      compact = false,
+      discover = true,
+      quota_cmd = { 'agy', 'usage', '--json' },
+    },
+  },
+  default_agent = 'claude', -- set 'agy' so `+ New session` and `A` start Antigravity sessions
   tcd = true, -- opening a session sets the tab's working directory to its project
   scope = 'all', -- 'project': start with only the repository of Neovim's working directory (see Project scope)
   -- each key option is a key, a list of keys, or false (no mapping); keys = false turns off all of
@@ -186,6 +204,7 @@ require('agent-ide').setup({
       tmux = { 'gT', '<leader>aT' }, search = { 'S', '<leader>ff', '<leader>S' }, park = 'sP', hide = 'H',
       delete = 'D', yank = 'y', lazygit = 'glg', close = 'q', help = { '?', 'g?' }, graph = 'G', full_diff = 'gd', scope = '<S-Tab>', legend = { 'gL', '<leader>aL' }, close_tmux = 'X', rename = 'r',
       folder = 'K', add_folder = 'A', -- the row's folder; a new session in a folder you pick
+      new_agent = '<leader>A', -- pick an agent (Claude, Antigravity, ...) for a new session in this project
       next_session = ']s', prev_session = '[s', -- open the next / previous session of the project
       next_active = ']a', prev_active = '[a' }, -- the next / previous active session of any project
     -- drawer, on prompt rows (elsewhere these keys keep their normal meaning)
@@ -799,7 +818,9 @@ What it writes, all of it private (new files `0600`, folders it creates `0700`, 
 | Trash (`<YYYYMMDD-HHMMSS>-<id>/` per deleted session) | `stdpath('data')/agent-ide/trash/` | everything `D` moved out of Claude's folder (transcripts, file history, the session's `history.jsonl` lines) and a manifest, until `:AgentsTrash empty` or `trash.keep_days` |
 | `commands.json` | `stdpath('state')/agent-ide/` | Claude's command names last seen per project (at most 50), keyed by a short hash of the project folder, for the `/` menu |
 | `models.json` | `stdpath('state')/agent-ide/` | the models Claude Code last listed (value, name, description, full id), its version and when; nothing about your account |
-| `prefs.json` | `stdpath('state')/agent-ide/` | the model last used (new sessions start with it), whether the legend is shown, and whether the queue panel's Timeline is open |
+| `acp_cache.json` | `stdpath('state')/agent-ide/` | cached model, mode and thinking-level lists for ACP agents so `<leader>M` works before a process starts |
+| ACP session logs (`<agent>/<session id>.jsonl`) | `stdpath('state')/agent-ide/sessions/` | stored events and header metadata (agent session id, title, context size, last model) for ACP sessions (`agy`, …), used for instant history, search and resume |
+| `prefs.json` | `stdpath('state')/agent-ide/` | the model (and thinking level) last used per agent, whether the legend is shown, and whether the queue panel's Timeline is open |
 | Drafts (`<session id>.md` per prompt buffer) | `stdpath('state')/agent-ide/drafts/` | the text of a prompt buffer as you type it, until it is sent or discarded (see Drafts under [Chat](#chat)) |
 | Reviews (`<folder>-<hash>.json` per work tree) | `stdpath('state')/agent-ide/reviews/` | the review comments you put on lines of the full diff (kind, text, path, line, the line's text, the scope's commit hash) and the session they go to, until they are sent, copied or deleted (see [Full diff](#full-diff)) |
 | Saved prompts (per project) | `stdpath('data')/agent-ide/prompts/<project folder>-<short hash>/`, or `prompts.saved_dir` | the prompts you save with `:w` |
@@ -820,6 +841,7 @@ make test          # mini.test suite, includes the speed budgets (clones mini.nv
 make test-helper   # Rust tests for the helper, with the search speed budgets in a release build
 make test-helper-release   # only the release-build search tests and budgets
 make test-real     # drive the real Claude Code (subscription, model haiku) in a temporary git repository
+REAL_ACP_AGENTS=agy make test-real-acp # drive real ACP agents (e.g. agy) in a temporary git repository
 make helper        # build the helper
 make bench         # print the four speed measurements next to their budgets
 make bench DIR=~/.claude/projects   # timings and counts for your own transcripts only

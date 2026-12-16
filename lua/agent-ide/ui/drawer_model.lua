@@ -63,7 +63,7 @@ local function fail_reason(s)
   end
 end
 
-local WAIT_WORD = { AskUserQuestion = 'question', ExitPlanMode = 'plan to approve' }
+local WAIT_WORD = { AskUserQuestion = 'question', ask_question = 'question', ExitPlanMode = 'plan to approve' }
 
 ---The state word of a session's drawer row, `{ text, hl_group }`, or nil:
 ---waiting: `permission: <tool>`, `question`, `plan to approve` (another Claude: `input`);
@@ -124,7 +124,10 @@ function M.with_unsaved(projects)
             if ev.kind == 'prompt' then title = first_line(ev.text); break end
           end
         end
-        extra[#extra + 1] = { id = id, cwd = s.cwd, title = title or 'new session', activity = u.activity }
+        extra[#extra + 1] = {
+          id = id, cwd = s.cwd, agent = s.agent, agent_session_id = s.agent_session_id,
+          title = title or 'new session', activity = u.activity,
+        }
       end
     end
     if #extra == 0 then
@@ -199,11 +202,12 @@ end
 ---(no prompt, no process): pressing the row again shows it, with its draft. Nil when none.
 ---@param key string project key
 ---@return table|nil Session
-function M.unsent_new(key)
+function M.unsent_new(key, agent)
+  local want = agent or require('agent-ide.agents').default()
   local best, best_n
   for id, u in pairs(unsaved) do
     local s = session.get(id)
-    if u.key == key and s and not s.sent_before and #s.events == 0 and not s:_alive()
+    if u.key == key and s and (s.agent or 'claude') == want and not s.sent_before and #s.events == 0 and not s:_alive()
       and (not best_n or u.n > best_n) then
       best, best_n = s, u.n
     end

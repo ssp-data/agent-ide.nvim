@@ -22,6 +22,11 @@ test-helper-release:
 test-real: deps $(if $(shell command -v cargo),helper)
 	timeout 1800 nvim --headless --noplugin -u tests/minimal_init.lua -c "luafile tests/real/run.lua"
 
+# Real ACP agents (e.g. REAL_ACP_AGENTS=agy) in a temporary git repository; not part of `test`.
+.PHONY: test-real-acp
+test-real-acp: deps $(if $(shell command -v cargo),helper)
+	timeout 300 nvim --headless --noplugin -u tests/minimal_init.lua -c "luafile tests/real/acp.lua"
+
 # Neovim on the synthetic demo (demo/): sessions, repositories and prompts under /tmp/agent-ide-demo.
 demo: $(if $(shell command -v cargo),helper)
 	scripts/demo.sh

@@ -19,6 +19,7 @@ A Neovim plugin that manages Claude Code sessions from inside Neovim: a drawer w
 | `lua/agent-ide/init.lua`, `config.lua` | setup, defaults, global keys |
 | `lua/agent-ide/prefs.lua` | `prefs.json`: the model last used (what a new session starts with), the legend toggle, the queue panel's Timeline open or closed |
 | `lua/agent-ide/sound.lua` | the chime when a session needs you (`chime.wav` in the cache folder, a system player) |
+| `lua/agent-ide/agents/` | agent registry (`init.lua`), Claude adapter (`claude.lua`), ACP JSON-RPC stack (`acp/{client,adapter,translate,fs,cache,attach,discover}.lua`), plugin-owned session logs (`log.lua`), ACP search (`search.lua`), and CLI quota poller (`quota.lua`) |
 | `lua/agent-ide/claude/` | starting Claude Code (directly or through a keeper), stream parsing, version guard |
 | `lua/agent-ide/keeper/` | the keeper (`main.lua`, run by `nvim -l`, owns a Claude's pipes and outlives Neovim), its client, discovery; `session/attach.lua` reattaches a Session |
 | `lua/agent-ide/session/` | session object, states, prompt queue, actions |
@@ -65,6 +66,7 @@ make test-helper   # Rust tests
 make helper        # build the helper after changing helper/ or pulling
 make test-omarchy  # widget tests (node)
 make test-real     # real Claude on the subscription; not part of `make test`, run on purpose only
+REAL_ACP_AGENTS=agy make test-real-acp # real ACP agents (e.g. agy) in a temp git repo; not part of `make test`
 make changelog     # print the [Unreleased] changelog section (VERSION=x.y.z for a released one)
 make release-notes VERSION=x.y.z   # draft RELEASE_NOTES.md with Claude Code; see "Releasing"
 make demo          # Neovim on the synthetic demo (demo/, see demo/README.md) under /tmp/agent-ide-demo; you drive, for screenshots

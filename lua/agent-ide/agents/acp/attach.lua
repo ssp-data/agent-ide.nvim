@@ -203,11 +203,11 @@ function M.attach(s, info, adapter, cb)
         process.track(kclient)
         s:_emit('events')
       end,
-      on_line = function(dir, line, replay)
+      on_line = function(dir, line)
         if not mine() then return end
         if dir == 'in' then
           s:_raw('out', line)
-          if replay then on_sent_replay(line) end
+          if s.replaying then on_sent_replay(line) end
         else
           c:feed_line(line)
         end

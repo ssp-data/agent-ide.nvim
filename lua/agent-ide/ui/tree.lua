@@ -172,6 +172,11 @@ function M.build(projects, state_of, expanded, now, icons, projects_dir, note_of
             sl[#sl + 1] = { icon, group }
             sl[#sl + 1] = { ' ' }
           end
+          if s.agent and s.agent ~= 'claude' then
+            local tag = require('agent-ide.agents').tag(s.agent) or s.agent
+            sl[#sl + 1] = { one_line(tag), 'AgentIdeAgent' }
+            sl[#sl + 1] = { ' · ', 'AgentIdeAge' }
+          end
           if s.subpath and s.subpath ~= '' then sl[#sl + 1] = { one_line(s.subpath) .. '/ · ', title_hl } end
           sl[#sl + 1] = { one_line(s.title), title_hl, fit = true }
           local sr = {}

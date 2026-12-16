@@ -46,6 +46,13 @@ function M.toggle()
   require('agent-ide.ui.drawer').toggle()
 end
 
+---Start a new session with `agent` (or pick an agent when omitted) in the current project.
+---@param agent? string
+function M.new_session(agent)
+  require('agent-ide.ui.highlights').setup()
+  require('agent-ide.ui.drawer').new_with_agent(agent ~= '' and agent or nil)
+end
+
 ---Switch the scope: 'project' (the git repository of the working directory, resolved again on
 ---every call) or 'all'; opens the drawer when it is not on screen.
 ---@param kind 'all'|'project'
