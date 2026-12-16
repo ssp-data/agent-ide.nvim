@@ -9,17 +9,17 @@ cd "$(dirname "$0")/.."
 version="${1:-}"
 prev="${2:-}"
 if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-  echo "usage: make release-notes VERSION=x.y.z [PREV=vX.Y.Z]" >&2
+  echo "usage: make release-notes VERSION=x.y.z [PREV=x.y.z]" >&2
   exit 2
 fi
-[ -n "$prev" ] || prev="$(git describe --tags --abbrev=0 2>/dev/null || true)"
+[ -n "$prev" ] || prev="$(git describe --tags --abbrev=0 --match '[0-9]*.[0-9]*.[0-9]*' --match 'v[0-9]*.[0-9]*.[0-9]*' 2>/dev/null || true)"
 [ -n "$prev" ] || { echo "no previous tag found; pass PREV=<tag or commit>" >&2; exit 1; }
 git rev-parse -q --verify "$prev^{commit}" >/dev/null || { echo "unknown revision $prev" >&2; exit 1; }
 
-echo "Drafting RELEASE_NOTES.md for v$version (changes since $prev)…"
+echo "Drafting RELEASE_NOTES.md for $version (changes since $prev)…"
 if command -v claude >/dev/null; then
   # env -u ANTHROPIC_API_KEY: the Claude Code login, not a stray API key from the shell.
-  sed -e "s/{{VERSION}}/v$version/g" -e "s/{{NUMBER}}/$version/g" -e "s/{{PREV}}/$prev/g" scripts/release-notes-prompt.md \
+  sed -e "s/{{VERSION}}/$version/g" -e "s/{{NUMBER}}/$version/g" -e "s/{{PREV}}/$prev/g" scripts/release-notes-prompt.md \
     | env -u ANTHROPIC_API_KEY claude -p --allowedTools "Read,Write,Bash(git log:*),Bash(git diff:*),Bash(git describe:*),Bash(head:*)"
 else
   {
@@ -35,5 +35,5 @@ else
   echo "claude CLI not found: wrote the sources into RELEASE_NOTES.md; edit them into prose"
 fi
 echo
-echo "Review RELEASE_NOTES.md, then: git add RELEASE_NOTES.md && git commit -m 'release notes v$version'"
+echo "Review RELEASE_NOTES.md, then: git add RELEASE_NOTES.md && git commit -m 'release notes $version'"
 echo "Then: make release VERSION=$version"

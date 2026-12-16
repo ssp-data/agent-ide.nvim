@@ -4,8 +4,6 @@ All notable changes to Agent-IDE.nvim are listed here. The format follows [Keep 
 
 ## [Unreleased]
 
-## [0.3.1] - 2026-12-10
-
 ### Added
 
 - **Antigravity CLI (`agy`) and ACP agents**: full-parity support for Antigravity CLI (`agy acp`) alongside Claude Code, using the same drawer, chat, prompt buffer, `ask_float` permission and `ask_question` flow, Edit diff folds, Queue panel (Timeline, Activity, Todos via `update_steps`, subagents), inline git review comments, search, native tmux hand-off (`gT` → `agy --resume`), ACP keepers (surviving Neovim quit and reattaching), external session discovery (`session/list` + `session/load` with `session/resume` thereafter), and per-agent footer quota (`quota.file` / `quota.files` with automatic sibling `<agent>.json` lookup beside `claude.json`, falling back to `agy usage --json`).
@@ -16,6 +14,11 @@ All notable changes to Agent-IDE.nvim are listed here. The format follows [Keep 
   - Sessions `agy` lists whose folder no longer exists (temporary folders) are not shown in the drawer. An existing Claude session always opens as Claude, also when Antigravity is the agent new sessions start with.
   - Known limits: no "running elsewhere" detection or `X` for `agy` (it has no `claude agents --json`), `D` trashes only the plugin's log, and search over Antigravity sessions is exact-word only. See the README's "Antigravity (agy)" section.
   - Antigravity ACP v1.5.32 does not send a JSON-RPC response for `/compact`, so `<leader>aC` shows a notice pointing to `gT` for native `/compact` rather than hanging the session.
+
+## [0.3.1] - 2026-12-10
+
+### Added
+
 - `K` in the drawer shows which folder a row stands for, in a float at the cursor (`K` again: into it, to yank a path): its project's git root (or folder without git), and a session's own folder when it is a sub-folder or worktree (`keys.drawer.folder`).
 - `A` in the drawer starts a new session in a folder Claude has never run in: it offers your zoxide folders in `vim.ui.select` (fuzzy with a picker such as snacks or fzf-lua) and shows the folder's project at once; a symlinked folder joins the project of the folder it points to, where Claude files the session (`keys.drawer.add_folder`). `drawer.folders` sets the command that lists the folders; `false`, or no zoxide, asks for a path.
 - `]a` / `[a` in the drawer and the chat open the next or previous active session (anything not parked: working, waiting, idle, done, failed) of any project, in the drawer's order, also in project scope (`keys.chat.next_active`, `keys.drawer.next_active`). `]s` / `[s` still stay within the project.

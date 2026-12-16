@@ -5,7 +5,7 @@ cd "$(dirname "$0")/.."
 
 version="${1:-}"
 [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "usage: make publish VERSION=x.y.z" >&2; exit 2; }
-tag="v$version"
+tag="$version"
 branch="${RELEASE_BRANCH:-main}"
 git rev-parse -q --verify "refs/tags/$tag" >/dev/null || { echo "no tag $tag; run make release VERSION=$version first" >&2; exit 1; }
 command -v gh >/dev/null || { echo "gh (GitHub CLI) is needed to create the release" >&2; exit 1; }
