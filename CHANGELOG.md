@@ -4,6 +4,8 @@ All notable changes to Agent-IDE.nvim are listed here. The format follows [Keep 
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-10
+
 ### Added
 
 - **Antigravity CLI (`agy`) and ACP agents**: full-parity support for Antigravity CLI (`agy acp`) alongside Claude Code, using the same drawer, chat, prompt buffer, `ask_float` permission and `ask_question` flow, Edit diff folds, Queue panel (Timeline, Activity, Todos via `update_steps`, subagents), inline git review comments, search, native tmux hand-off (`gT` → `agy --resume`), ACP keepers (surviving Neovim quit and reattaching), external session discovery (`session/list` + `session/load` with `session/resume` thereafter), and per-agent footer quota (`quota.file` / `quota.files` with automatic sibling `<agent>.json` lookup beside `claude.json`, falling back to `agy usage --json`).
