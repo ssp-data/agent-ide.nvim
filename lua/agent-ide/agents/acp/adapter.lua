@@ -244,23 +244,39 @@ local RISKY_CMD = {
   '%f[%a]dd%s+if=',
   '%f[%a]chmod%s+%-R%f[%A]',
   '%f[%a]chown%s+%-R%f[%A]',
-  '>%s*/dev/',
 }
 
+local SAFE_DEV = { null = true, zero = true, stdout = true, stderr = true, stdin = true, tty = true }
 local SAFE_KINDS = { edit = true, read = true, search = true, think = true, fetch = true }
 local NAME_KIND = {
-  edit_file = 'edit', write_file = 'edit', multi_edit = 'edit',
-  read_file = 'read', list_dir = 'read', find_by_name = 'search', grep_search = 'search',
+  edit_file = 'edit', write_file = 'edit', multi_edit = 'edit', write_to_file = 'edit',
+  replace_file_content = 'edit', multi_replace_file_content = 'edit',
+  read_file = 'read', view_file = 'read', list_dir = 'read',
+  find_by_name = 'search', grep_search = 'search', search_web = 'search',
   run_command = 'execute',
 }
 
 local function risky_command(tc)
-  local raw = type(tc.rawInput) == 'table' and tc.rawInput or {}
+  local raw = type(tc.rawInput) == 'table' and tc.rawInput or (type(tc.args) == 'table' and tc.args or {})
   local cmd = str(raw.CommandLine) or str(raw.command) or str(tc.title) or ''
   for _, pat in ipairs(RISKY_CMD) do
     if cmd:find(pat) then return true end
   end
+  for dev in cmd:gmatch('>%s*/dev/([%w_%-%./]+)') do
+    if not SAFE_DEV[dev] and not dev:find('^fd/') then return true end
+  end
   return false
+end
+
+local function tool_kind(tc)
+  local kind = str(tc.kind)
+  if kind and kind ~= '' and kind ~= 'other' then return kind end
+  local name = str(tc.name)
+  if name then
+    name = name:gsub('^.*:', '')
+    if NAME_KIND[name] then return NAME_KIND[name] end
+  end
+  return kind
 end
 
 -- Auto-approve permission asks that match the session's active `accept-edits` or `auto` mode:
@@ -270,7 +286,7 @@ function Handle:_auto_approve(tc)
   local cur = self.s.mode
   if cur ~= 'accept-edits' and cur ~= 'auto' then return false end
   tc = type(tc) == 'table' and tc or {}
-  local kind = str(tc.kind) or NAME_KIND[str(tc.name) or '']
+  local kind = tool_kind(tc)
   if cur == 'accept-edits' then
     return kind == 'edit' or kind == 'read' or kind == 'search'
   end
@@ -423,6 +439,7 @@ function Handle:_ready(r, loaded)
   end
   self.sid = s.agent_session_id
   if self.on_sid and self.sid then self.on_sid(self.sid) end
+  local prev_mode = s.mode
   local parsed = self:_apply_settings(r, self.plugin_mode)
   if self.cfg.compact == false then s.capabilities.compact = false end
   self.sink.action({
@@ -432,13 +449,19 @@ function Handle:_ready(r, loaded)
   })
   self.ready = true
   if self.on_ready then self.on_ready(loaded) end
-  -- Apply remembered model/thought_level for brand-new sessions if different from agent default
+  -- Apply remembered model/thought_level for brand-new sessions, and restore the session's prior
+  -- mode on resume (ACP agents like `agy` reset `session/resume` back to `default`).
   local deferred, waiting = self.deferred, self.waiting
   self.deferred, self.waiting = {}, {}
-  local has_model_req, has_thought_req = false, false
+  local has_model_req, has_thought_req, has_mode_req = false, false, false
   for _, d in ipairs(deferred) do
     if d.op == 'set_model' then has_model_req = true
-    elseif d.op == 'set_thought_level' then has_thought_req = true end
+    elseif d.op == 'set_thought_level' then has_thought_req = true
+    elseif d.op == 'set_mode' then has_mode_req = true end
+  end
+  if not has_mode_req and prev_mode and prev_mode ~= parsed.mode and s.capabilities.modes then
+    s.mode_requested = prev_mode
+    deferred[#deferred + 1] = { op = 'set_mode', value = self.wire_mode(prev_mode) }
   end
   if not loaded then
     if not has_model_req then

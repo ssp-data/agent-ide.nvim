@@ -65,7 +65,7 @@ end
 local function write_info()
   if exited then return end
   info.updated = os.time()
-  info.state, info.attached, info.queued = st.state, client ~= nil, #queue
+  info.state, info.mode, info.attached, info.queued = st.state, st.mode, client ~= nil, #queue
   jsonfile.write(json_path, info)
 end
 
@@ -166,7 +166,7 @@ local function on_message(c, line)
     client = c
     if idle_timer then idle_timer:stop() end
     local hello = vim.tbl_extend('force', info, { op = 'hello', queue = queue, dropped = dropped, state = st.state,
-      attached = true, queued = #queue })
+      mode = st.mode, attached = true, queued = #queue })
     queue = {}
     to_client(hello)
     for _, e in ipairs(log) do to_client({ op = 'line', dir = e.dir, line = e.line }) end

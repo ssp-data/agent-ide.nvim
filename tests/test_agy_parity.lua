@@ -424,15 +424,15 @@ T['mid-turn switch to auto approves open and subsequent safe asks, still asks on
     { expect = '"session/set_config_option"' }, { respond = { configOptions = auto_opts } },
     { expect = '"id":"a1"' },
     acp.tool_update('c1', 'completed', { content = { acp.text_content('clean') } }),
-    -- 2) Subsequent safe command in same turn (even with BypassSandbox = true): auto-approved without entering waiting
-    acp.tool_call('c2', 'npm test', 'execute'),
+    -- 2) Subsequent safe command in same turn (even with BypassSandbox = true and 2>/dev/null): auto-approved
+    acp.tool_call('c2', 'npm test 2>/dev/null', 'execute'),
     { request = { method = 'session/request_permission', params = {
       sessionId = 'agy-auto',
-      toolCall = { toolCallId = 'c2', name = 'run_command', kind = 'execute', title = 'npm test', rawInput = { CommandLine = 'npm test', BypassSandbox = true } },
+      toolCall = { toolCallId = 'c2', name = 'default_api:run_command', kind = 'other', title = 'npm test 2>/dev/null', rawInput = { CommandLine = 'npm test 2>/dev/null', BypassSandbox = true } },
       options = { { optionId = 'allow', name = 'Allow', kind = 'allow_once' }, { optionId = 'deny', name = 'Deny', kind = 'reject_once' } },
     } } },
     acp.tool_update('c2', 'completed', { content = { acp.text_content('pass') } }),
-    -- 3) Risky command in same turn: STILL asks the user
+    -- 3) Risky commands in same turn (`rm -rf`, raw `/dev/sda` redirect): STILL ask the user
     acp.tool_call('c3', 'rm -rf build', 'execute'),
     { request = { method = 'session/request_permission', params = {
       sessionId = 'agy-auto',
@@ -440,6 +440,13 @@ T['mid-turn switch to auto approves open and subsequent safe asks, still asks on
       options = { { optionId = 'allow', name = 'Allow', kind = 'allow_once' }, { optionId = 'deny', name = 'Deny', kind = 'reject_once' } },
     } } },
     acp.tool_update('c3', 'failed', { rawOutput = 'denied' }),
+    acp.tool_call('c4', 'echo x > /dev/sda', 'execute'),
+    { request = { method = 'session/request_permission', params = {
+      sessionId = 'agy-auto',
+      toolCall = { toolCallId = 'c4', name = 'run_command', kind = 'execute', title = 'echo x > /dev/sda', rawInput = { CommandLine = 'echo x > /dev/sda' } },
+      options = { { optionId = 'allow', name = 'Allow', kind = 'allow_once' }, { optionId = 'deny', name = 'Deny', kind = 'reject_once' } },
+    } } },
+    acp.tool_update('c4', 'failed', { rawOutput = 'denied' }),
     acp.chunk('done'), { respond = { stopReason = 'end_turn' }, to = 3 }
   ))
   local s = session.open({ cwd = dir, agent = 'agy' })
@@ -447,14 +454,102 @@ T['mid-turn switch to auto approves open and subsequent safe asks, still asks on
   -- Wait for c1 permission ask in manual mode
   assert(wait(function() return s.state == 'waiting' and #s.pending_permissions == 1 end, 5000))
   eq(s.pending_permissions[1].description, 'git status && git diff')
-  -- Switch to auto mid-turn: c1 and c2 auto-approve; c3 (rm -rf) still stops and asks!
+  -- Switch to auto mid-turn: c1 and c2 (`2>/dev/null`, `kind = 'other'`) auto-approve; c3 and c4 still ask!
   s:set_mode('auto')
   assert(wait(function() return s.state == 'waiting' and #s.pending_permissions == 1 and s.pending_permissions[1].description == 'rm -rf build' end, 5000))
+  eq(s:answer(s.pending_permissions[1].request_id, false), true)
+  assert(wait(function() return s.state == 'waiting' and #s.pending_permissions == 1 and s.pending_permissions[1].description == 'echo x > /dev/sda' end, 5000))
   eq(s:answer(s.pending_permissions[1].request_id, false), true)
   assert(wait(function() return s.state == 'done' end, 5000))
   eq(s.events[#s.events].text, 'done')
   local answers = vim.tbl_filter(function(m) return m.result and m.result.outcome end, acp.ins(lg))
-  eq(vim.tbl_map(function(m) return m.result.outcome.optionId end, answers), { 'allow', 'allow', 'deny' })
+  eq(vim.tbl_map(function(m) return m.result.outcome.optionId end, answers), { 'allow', 'allow', 'deny', 'deny' })
+end
+
+T['resuming a parked agy session restores auto mode before sending the prompt'] = function()
+  local auto_opts = agy_config_options('gemini-4-neon', 'high', true)
+  auto_opts[3].currentValue = 'auto'
+  local lg = agy_script(acp.flat(
+    { expect = '"initialize"' },
+    { respond = { protocolVersion = 1, agentCapabilities = { loadSession = true, sessionCapabilities = { load = {}, resume = {}, list = {} } } } },
+    -- agy's session/resume always resets mode back to default
+    { expect = '"session/resume"' }, { respond = { configOptions = agy_config_options('gemini-4-neon', 'high', true) } },
+    -- adapter must re-apply auto mode BEFORE sending session/prompt
+    { expect = '"session/set_config_option"' }, { respond = { configOptions = auto_opts } },
+    { expect = '"session/prompt"' }, acp.chunk('resumed in auto'), acp.end_turn()
+  ))
+  local s = session.open({ cwd = dir, agent = 'agy', agent_session_id = 'agy-res-1' })
+  s.mode = 'auto'
+  eq(s:send('continue'), true)
+  assert(wait(function() return s.state == 'done' end, 5000))
+  eq(s.mode, 'auto')
+  local ins = acp.ins(lg)
+  eq(vim.tbl_map(function(m) return m.method end, ins), {
+    'initialize', 'session/resume', 'session/set_config_option', 'session/prompt',
+  })
+  eq(ins[3].params, { sessionId = 'agy-res-1', configId = 'mode', value = 'auto' })
+end
+
+T['ACP keeper tracks mode and auto-approves safe asks arriving while detached on reattach'] = function()
+  local auto_opts = agy_config_options('gemini-4-neon', 'high', true)
+  auto_opts[3].currentValue = 'auto'
+  -- Verify keeper state tracks mode across responses and notifications
+  local st = kstate.new('acp')
+  eq(kstate.step(st, 'out', vim.json.encode({ jsonrpc = '2.0', id = 2, result = { configOptions = agy_config_options('gemini-4-neon', 'high', true) } })), true)
+  eq(st.mode, 'default')
+  eq(kstate.step(st, 'out', vim.json.encode({ jsonrpc = '2.0', method = 'session/update', params = { update = { sessionUpdate = 'current_mode_update', currentModeId = 'auto' } } })), true)
+  eq(st.mode, 'auto')
+
+  local cmd, lg = acp.cmd(acp.flat(
+    { expect = '"initialize"' }, { respond = acp.init_result() },
+    { expect = '"session/new"' }, { respond = { sessionId = 'agy-ka1', configOptions = agy_config_options('gemini-4-neon', 'high', true) } },
+    { expect = '"session/prompt"' }, acp.chunk('first'), acp.end_turn(),
+    { expect = '"session/set_config_option"' }, { respond = { configOptions = auto_opts } },
+    -- Second turn: sent by keeper while detached, asks permission for a safe command
+    { expect = '"session/prompt"' },
+    acp.tool_call('c1', 'git status 2>/dev/null', 'execute'),
+    { request = { method = 'session/request_permission', params = {
+      sessionId = 'agy-ka1',
+      toolCall = { toolCallId = 'c1', name = 'run_command', kind = 'execute', title = 'git status 2>/dev/null', rawInput = { CommandLine = 'git status 2>/dev/null' } },
+      options = { { optionId = 'allow', name = 'Allow', kind = 'allow_once' }, { optionId = 'deny', name = 'Deny', kind = 'reject_once' } },
+    } } },
+    acp.tool_update('c1', 'completed', { content = { acp.text_content('ok') } }),
+    acp.chunk('after reattach'), acp.end_turn()
+  ))
+  config.setup({
+    helper = { enabled = false },
+    keeper = { enabled = true, idle_minutes = 30 },
+    agents = { agy = { kind = 'acp', cmd = cmd, label = 'Antigravity', tag = 'agy', keeper = true } },
+  })
+  local s = session.open({ cwd = dir, agent = 'agy' })
+  eq(s:send('turn one'), true)
+  assert(wait(function() return s.state == 'done' and s.proc and s.proc.keeper == true end, 8000))
+  eq(s:set_mode('auto'), true)
+  assert(wait(function() return s.mode == 'auto' end, 5000))
+
+  -- Detach handing over a queued prompt; keeper sends it and hits `waiting` on the permission ask
+  local id = s.id
+  s.proc:detach({ 'turn two' })
+  s.proc = nil
+  session._reset()
+  local keeper = require('agent-ide.keeper')
+  assert(wait(function()
+    local done = false
+    keeper.refresh(function() done = true end)
+    vim.wait(500, function() return done end, 10)
+    local info = keeper.info(id)
+    return info ~= nil and info.state == 'waiting' and info.mode == 'auto'
+  end, 8000))
+
+  -- Reattach from a fresh Session: auto-approves the pending ask immediately and finishes the turn
+  local s2 = session.open({ id = id, cwd = dir, agent = 'agy', path = log_mod.path('agy', id) })
+  local attached = false
+  s2:load(function() attached = true end)
+  assert(wait(function() return attached and s2.state == 'done' end, 8000))
+  eq({ s2.mode, #s2.pending_permissions, s2.events[#s2.events].text }, { 'auto', 0, 'after reattach' })
+  local answers = vim.tbl_filter(function(m) return m.result and m.result.outcome end, acp.ins(lg))
+  eq(vim.tbl_map(function(m) return m.result.outcome.optionId end, answers), { 'allow' })
+  s2.proc:stop(nil, true)
 end
 
 T['per-agent quota.file reads sibling agy.json when focused on agy and never shows claude.json'] = function()
