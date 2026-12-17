@@ -4,6 +4,10 @@ All notable changes to Agent-IDE.nvim are listed here. The format follows [Keep 
 
 ## [Unreleased]
 
+### Fixed
+
+- Antigravity (`agy`) `auto` mode no longer prompts on safe shell commands redirecting to `/dev/null` (`2>/dev/null`, `>/dev/null`, etc.; writes to raw devices like `/dev/sda` still ask), tools reported with `kind = "other"` or a namespaced tool name, resumed sessions where `agy` resets `session/resume` back to `default`, or keeper reattaches with an already-waiting safe ask (keepers now also track the session's active mode across log rollover).
+
 ## [0.4.0] - 2026-12-16
 
 ### Added

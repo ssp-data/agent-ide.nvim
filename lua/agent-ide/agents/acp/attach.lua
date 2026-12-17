@@ -160,6 +160,7 @@ function M.attach(s, info, adapter, cb)
         for i, p in ipairs(s.pending_permissions) do
           if p._rpc_id == key then
             handle.asks[p.request_id] = nil
+            handle.ask_tcs[p.request_id] = nil
             table.remove(s.pending_permissions, i)
             break
           end
@@ -204,6 +205,9 @@ function M.attach(s, info, adapter, cb)
           s.agent_session_id = h.agent_session_id
           handle.sid = h.agent_session_id
         end
+        if type(h.mode) == 'string' and h.mode ~= '' then
+          s.mode = handle.plugin_mode(h.mode)
+        end
         s.proc, s.owned, s.pid = handle, true, h.claude_pid
         s.parking, s.interrupted, s.sent_before = false, false, true
         s.requests, s.deferred, s.park_cbs = {}, {}, {}
@@ -229,6 +233,7 @@ function M.attach(s, info, adapter, cb)
         c.suppress_auto_reply = false
         handle.ready = handle.sid ~= nil
         s.replaying, s.attaching = false, false
+        handle:_auto_approve_pending()
         for _, what in ipairs({ 'events', 'meta', 'permission', 'state' }) do s:_emit(what) end
         cb(true)
       end,

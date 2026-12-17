@@ -193,7 +193,9 @@ Captured on 2026-12-16 in a temporary git repository with `gemini-4-hydrogen-low
   Omitting `cwd` returns sessions across all projects.
 - **`session/resume`** vs **`session/load`**: `session/resume {sessionId, cwd, mcpServers: []}`
   attaches without replaying prior messages (returns `models`, `modes`, `configOptions` and
-  emits `available_commands_update` + `session_info_update`). `session/load` replays the whole
+  emits `available_commands_update` + `session_info_update`). In v1.5.32 `session/resume`
+  resets `mode` back to `default`, so the adapter re-applies the session's previous mode
+  before sending the next prompt. `session/load` replays the whole
   conversation (`user_message_chunk`, `agent_message_chunk`, `tool_call`, `usage_update`,
   `session_info_update`) before its response.
 - **Additional `session/update` kinds**:
