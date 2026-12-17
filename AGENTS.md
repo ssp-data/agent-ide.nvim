@@ -8,7 +8,7 @@ A Neovim plugin that manages Claude Code (and Antigravity CLI, over ACP) session
 
 - Lua module: `agent-ide`. Command: `:Agents`. Global keys under `<leader>a`.
 - Design document: `docs/superpowers/specs/2026-11-10-agents-ide-design.md` (section 14 lists what changed since approval). Plans per part are in `docs/superpowers/plans/`.
-- Observed Claude Code stream protocol: `docs/protocol.md`.
+- Observed Claude Code stream protocol: `docs/protocol.md`; ACP as seen with Antigravity (`agy acp`), Gemini CLI and opencode: `docs/protocol-acp.md`. Antigravity design: `docs/superpowers/specs/2026-12-16-agy-acp-design.md`.
 - Open items and decisions taken on the owner's behalf: the end of this file.
 
 ## Layout
@@ -17,11 +17,11 @@ A Neovim plugin that manages Claude Code (and Antigravity CLI, over ACP) session
 |---|---|
 | `plugin/agent-ide.lua` | user commands |
 | `lua/agent-ide/init.lua`, `config.lua` | setup, defaults, global keys |
-| `lua/agent-ide/prefs.lua` | `prefs.json`: the model last used (what a new session starts with), the legend toggle, the queue panel's Timeline open or closed |
+| `lua/agent-ide/prefs.lua` | `prefs.json`: the agent new sessions start with (`<leader>A`), the model last used per agent (and an ACP agent's thinking level), the legend toggle, the queue panel's Timeline open or closed |
 | `lua/agent-ide/sound.lua` | the chime when a session needs you (`chime.wav` in the cache folder, a system player) |
 | `lua/agent-ide/agents/` | agent registry (`init.lua`), Claude adapter (`claude.lua`), ACP JSON-RPC stack (`acp/{client,adapter,translate,fs,cache,models_fetch,attach,discover}.lua`), plugin-owned session logs (`log.lua`), ACP search (`search.lua`), and CLI quota poller (`quota.lua`) |
 | `lua/agent-ide/claude/` | starting Claude Code (directly or through a keeper), stream parsing, version guard |
-| `lua/agent-ide/keeper/` | the keeper (`main.lua`, run by `nvim -l`, owns a Claude's pipes and outlives Neovim), its client, discovery; `session/attach.lua` reattaches a Session |
+| `lua/agent-ide/keeper/` | the keeper (`main.lua`, run by `nvim -l`, owns an agent's pipes, Claude's or an ACP agent's with `--protocol acp`, and outlives Neovim), its client, discovery; `session/attach.lua` reattaches a Session |
 | `lua/agent-ide/session/` | session object, states, prompt queue, actions |
 | `lua/agent-ide/transcript/` | parsing transcripts into events, rendering events into lines and folds; `ansi.lua` reads the colour codes of tool output |
 | `lua/agent-ide/index/`, `search/` | talking to the helper, Lua fallbacks |
@@ -48,15 +48,15 @@ A Neovim plugin that manages Claude Code (and Antigravity CLI, over ACP) session
 | `lua/agent-ide/hidden.lua` | hidden sessions (`H`), kept in `hidden.json` |
 | `lua/agent-ide/names.lua` | session names (`r` on a session row), kept in `names.json`; applied to the drawer's rows and to search hits |
 | `lua/agent-ide/scope.lua` | project scope or all: what the drawer, search, next waiting and the footer show |
-| `lua/agent-ide/session/commands.lua` | Claude's command list per project for the `/` menu, kept in `commands.json` |
+| `lua/agent-ide/session/commands.lua` | the agent's command list per agent and project for the `/` menu, kept in `commands.json` |
 | `lua/agent-ide/claude/models.lua`, `models_fetch.lua` | the models Claude lists in its `initialize` answer, kept in `models.json`; the one-off fetch for the picker |
 | `lua/agent-ide/claude/usage.lua`, `session/context.lua`, `ui/context_ask.lua` | the size of a conversation from `usage` objects (pure) and from a transcript's tail; the questions before a resume and before parking, the `/compact` key |
 | `lua/agent-ide/util/jsonfile.lua` | private JSON files, read leniently and written atomically |
-| `lua/agent-ide/status.lua`, `live.lua`, `tmux.lua` | footer and status files, sessions running elsewhere, tmux |
+| `lua/agent-ide/status.lua`, `live.lua`, `tmux.lua` | footer and status files (quota per agent), sessions running elsewhere (Claude only), tmux |
 | `demo/`, `scripts/demo.sh`, `scripts/demo-screenshot.sh` | synthetic demo data and fake `claude` for `make demo`, and the README screenshots (no real data; the screenshot script needs Hyprland, foot and grim) |
 | `helper/` | Rust helper `agent-ide-helper` (scan, history, watch, search) |
 | `omarchy/` | Omarchy bar widget |
-| `tests/` | mini.test suite, fixtures, fakes; `tests/real/` talks to real Claude |
+| `tests/` | mini.test suite, fixtures, fakes (`fake_acp.lua` for ACP agents); `tests/real/` talks to real Claude and, in `real/acp.lua`, real ACP agents |
 
 ## Commands
 
@@ -81,11 +81,11 @@ Run one file or case: `TEST_FILE=tests/test_tree.lua make test`, `TEST_CASE='tex
 2. **Prompts are sent verbatim.** Templates and saved prompts are loaded and saved byte for byte.
 3. **Never interrupt typing.** No focus changes, no pop-ups while the user types; permission requests and results wait. Nothing synchronous on a keystroke.
 4. **Speed.** The budget tests (`tests/test_budget.lua`, `test_git_budget.lua`, `test_graph_budget.lua`, `test_fulldiff_budget.lua`, `test_search_budget.lua`, with `budget_lib.lua`, and the helper's search budgets in `make test-helper`) are requirements; never weaken them. No synchronous git or file scanning on the UI thread.
-5. **Subscription only.** Claude runs through the Claude Code CLI; `ANTHROPIC_API_KEY` is stripped from every child process. Never read credentials, never call the network from the plugin.
+5. **Subscription only.** Claude runs through the Claude Code CLI, Antigravity through its own CLI (`agy acp`, quota from `agy usage --json`); `ANTHROPIC_API_KEY` is stripped from every child process. Never read credentials, never call the network from the plugin.
 6. **The plugin works without the helper.** Every helper feature has a Lua fallback (search is limited there).
 7. **Git is read-only.** Queries use `--no-optional-locks`; staging, committing and the like are left to lazygit.
 8. **Writes stay in the plugin's own folders** (`stdpath` data, state, cache, and the runtime dir, where the status files and the keepers' json files and sockets live), files 0600 in 0700 folders, written atomically. The only writes inside Claude's folder are the explicit, confirmed session delete and its restore; the trash (a 0700 folder) keeps the moved files with their own modes.
-9. **Never stop a Claude process the plugin did not start** (a Claude under one of the plugin's keepers is one it started, from any Neovim), with one exception: the explicit, confirmed close of a Claude in a tmux pane (`X` in the drawer, `:AgentsCloseIdle`), which types Claude's own exit keys (Ctrl-C twice) into that pane and never sends it a signal. The confirm comes first; afterwards, before any key, a fresh `claude agents` must still list the session with the same process (still idle where idle was confirmed), and `ps`/`tmux` must show that process as a Claude (`claude` or `node`) whose process group is the foreground group of a tmux pane's terminal, with the pane in no mode and not synchronized (`ui/tmux_verify.lua`); anything else, or anything that cannot be checked, sends nothing. Never let two Claude processes drive one session.
+9. **Never stop a Claude process the plugin did not start** (a Claude under one of the plugin's keepers is one it started, from any Neovim), with one exception: the explicit, confirmed close of a Claude in a tmux pane (`X` in the drawer, `:AgentsCloseIdle`), which types Claude's own exit keys (Ctrl-C twice) into that pane and never sends it a signal. The confirm comes first; afterwards, before any key, a fresh `claude agents` must still list the session with the same process (still idle where idle was confirmed), and `ps`/`tmux` must show that process as a Claude (`claude` or `node`) whose process group is the foreground group of a tmux pane's terminal, with the pane in no mode and not synchronized (`ui/tmux_verify.lua`); anything else, or anything that cannot be checked, sends nothing. Never let two Claude processes drive one session. The same holds for ACP agents: only processes the plugin started (directly or under its keepers) are ever stopped, and `X` is Claude only.
 10. **No dependencies** on other plugins. Neovim 0.12+. Optional integrations are guarded (`pcall`, `package.loaded`).
 11. **Privacy.** The repository is public. No personal paths, names of private projects, real session ids, or content from real transcripts in code, tests, docs or commits. Fixtures are synthetic. Tests run with data, cache, state and runtime dirs pointed at temporary folders (`tests/run.lua`) and must not touch the real ones.
 
@@ -99,7 +99,7 @@ With `conceallevel >= 2`, Neovim asks the treesitter highlighter about every row
 - Pure logic stays pure and tested without a window (`ui/tree.lua`, `ui/layout.lua`, `ui/graph_render.lua`, `ui/fulldiff_render.lua`, `transcript/render.lua`, `git_parse.lua`).
 - Every configurable key goes through `lua/agent-ide/util/keys.lua` and accepts a key, a list of keys, or `false`. New keys are added to the view's help (`g?`) and the README key tables. Do not shadow common Vim keys where the user edits text (the prompt buffer, the real file in the diff view).
 - Highlight groups are defined with `default = true` and re-applied on `ColorScheme`. Dimmed text is never italic.
-- Test first where behaviour changes. Child Neovims in tests are headless with a timeout; wait on conditions rather than fixed sleeps. Tests never start a real `claude`; use the fakes in `tests/`.
+- Test first where behaviour changes. Child Neovims in tests are headless with a timeout; wait on conditions rather than fixed sleeps. Tests never start a real `claude` or `agy`; use the fakes in `tests/` (`fake.lua`, `fake_acp.lua`). Any agy change must keep Claude's paths working: a Claude session opened by id stays Claude whatever `agents.default()` says.
 - User-facing text is plain and short. The README is written for a public audience.
 
 ## Keeping the docs current
@@ -114,8 +114,7 @@ With every user-visible change, in the same commit or pull request:
 
 Small, known:
 
-- Antigravity: `/compact` is off (agy acp 1.5.32 never answers it); no "running elsewhere" detection (`capabilities.live = false`); `D` trashes only the plugin's log; the helper does not index ACP logs (Lua search only). A Session made with an `id` but no `agent` is Claude (`session/object.lua`); only new sessions follow `agents.default()`.
-
+- Antigravity: `/compact` is off (agy acp 1.5.32 never answers it); no "running elsewhere" detection (`capabilities.live = false`); `D` trashes only the plugin's log; the helper does not index ACP logs (Lua search only). A Session made with an `id` but no `agent` is Claude (`session/object.lua`); only new sessions follow `agents.default()`. `agy`'s own `session/list` includes sessions of deleted temp folders; `agents/acp/discover.lua` drops them.
 - `lua/agent-ide/prompts/store.lua` checks `fs_write` only for non-nil (short writes); `util/jsonfile.lua` has a safe writer to reuse.
 - `lua/agent-ide/trash.lua` (about 450 lines), `ui/prompt.lua` (about 700), `ui/fulldiff.lua` (about 550) and `ui/queue.lua` (about 380) are over the size the conventions ask for.
 - Timeline: `gd` on a commit opens its full diff; putting the commit graph's cursor on it is not built. Live events carry no `ts` (their arrival time is kept beside them, `Session:time_of`), so a session reattached through a keeper shows the attach time for the events it replays until its transcript is reloaded.
@@ -134,10 +133,10 @@ Decisions taken on the owner's behalf, recorded as `Ruling:` lines in the build 
 
 ## Releasing
 
-Versions follow semantic versioning; tags are `vX.Y.Z`.
+Versions follow semantic versioning; tags are plain `X.Y.Z` (`0.4.0`; releases up to 0.3.1 were tagged `vX.Y.Z`).
 
-1. `make release-notes VERSION=0.1.0` drafts `RELEASE_NOTES.md` from the `## [Unreleased]` section and the commits since the last tag (`PREV=vX.Y.Z` to override), with Claude Code (`claude -p`, prompt in `scripts/release-notes-prompt.md`): a short summary of what changed, **Highlights** and **Fixes**. Without `claude` it writes the sources into the file for editing by hand. Review it and commit it.
-2. `make release VERSION=0.1.0` does not run the tests (run `make test` before). It requires a clean tree on `main` and a `RELEASE_NOTES.md` changed since the last tag, then renames the Unreleased section to the version with today's date, opens a fresh Unreleased section, sets the helper's version, commits `release vX.Y.Z` and creates an annotated tag with `RELEASE_NOTES.md` as its message. It does not push.
+1. `make release-notes VERSION=0.1.0` drafts `RELEASE_NOTES.md` from the `## [Unreleased]` section and the commits since the last tag (`PREV=X.Y.Z` to override; tags other than versions, such as `archive/acp`, are skipped), with Claude Code (`claude -p`, prompt in `scripts/release-notes-prompt.md`): a short summary of what changed, **Highlights** and **Fixes**. Without `claude` it writes the sources into the file for editing by hand. Review it and commit it.
+2. `make release VERSION=0.1.0` does not run the tests (run `make test` before). It requires a clean tree on `main` and a `RELEASE_NOTES.md` changed since the last tag, then renames the Unreleased section to the version with today's date, opens a fresh Unreleased section, sets the helper's version, commits `release X.Y.Z` and creates an annotated tag with `RELEASE_NOTES.md` as its message. It does not push.
 3. Publishing is a separate, deliberate step: `make publish VERSION=0.1.0` pushes `main` and the tag and creates the GitHub release from the tag's `RELEASE_NOTES.md` (needs `gh`).
 
 ## Git etiquette

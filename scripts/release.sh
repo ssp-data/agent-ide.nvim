@@ -10,7 +10,7 @@ if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
   echo "usage: make release VERSION=x.y.z" >&2
   exit 2
 fi
-tag="v$version"
+tag="$version" # tags are plain x.y.z (0.3.1 and older were vX.Y.Z)
 branch="$(git rev-parse --abbrev-ref HEAD)"
 
 [ "$branch" = "${RELEASE_BRANCH:-main}" ] || { echo "release from ${RELEASE_BRANCH:-main}, not $branch (or set RELEASE_BRANCH)" >&2; exit 1; }
@@ -21,7 +21,7 @@ grep -q '^## \[Unreleased\]' CHANGELOG.md || { echo "CHANGELOG.md has no [Unrele
 
 # The release notes: written by `make release-notes`, reviewed and committed before this.
 [ -s RELEASE_NOTES.md ] || { echo "RELEASE_NOTES.md is missing: run make release-notes VERSION=$version, review, commit" >&2; exit 1; }
-prev="$(git describe --tags --abbrev=0 2>/dev/null || true)"
+prev="$(git describe --tags --abbrev=0 --match '[0-9]*.[0-9]*.[0-9]*' --match 'v[0-9]*.[0-9]*.[0-9]*' 2>/dev/null || true)"
 if [ -n "$prev" ] && git cat-file -e "$prev:RELEASE_NOTES.md" 2>/dev/null && git diff --quiet "$prev" -- RELEASE_NOTES.md; then
   echo "RELEASE_NOTES.md is unchanged since $prev: run make release-notes VERSION=$version, review, commit" >&2
   exit 1

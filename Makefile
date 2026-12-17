@@ -46,7 +46,7 @@ changelog:
 	@scripts/changelog-section.sh $(if $(VERSION),$(VERSION),Unreleased)
 
 # Draft RELEASE_NOTES.md (summary, highlights, fixes) with Claude Code from the changelog and the
-# commits since the last tag (PREV=vX.Y.Z to override). Review and commit it before `make release`.
+# commits since the last tag (PREV=x.y.z to override). Review and commit it before `make release`.
 release-notes:
 	@scripts/release-notes.sh "$(VERSION)" "$(PREV)"
 
