@@ -466,6 +466,57 @@ T['mid-turn switch to auto approves open and subsequent safe asks, still asks on
   eq(vim.tbl_map(function(m) return m.result.outcome.optionId end, answers), { 'allow', 'allow', 'deny', 'deny' })
 end
 
+-- The usual flow: send, approve an ask by hand, then <S-Tab> twice (accept-edits, auto) while
+-- the turn runs. agy keeps asking for the rest of the turn (it takes the mode at turn start);
+-- the plugin answers the safe asks, destructive commands still reach the user.
+T['<S-Tab> to auto after a hand-approved ask: safe asks answered, rm -rf and sudo still ask'] = function()
+  local opts_of = function(m)
+    local o = agy_config_options('gemini-4-neon', 'high', true)
+    o[3].currentValue = m
+    return o
+  end
+  local function ask(id, cmd)
+    return { request = { method = 'session/request_permission', params = {
+      sessionId = 'agy-tab',
+      toolCall = { toolCallId = id, name = 'run_command', kind = 'execute', title = cmd, rawInput = { CommandLine = cmd } },
+      options = { { optionId = 'allow', name = 'Allow', kind = 'allow_once' }, { optionId = 'deny', name = 'Deny', kind = 'reject_once' } },
+    } } }
+  end
+  local lg = agy_script(acp.flat(
+    { expect = '"initialize"' }, { respond = acp.init_result() },
+    { expect = '"session/new"' }, { respond = { sessionId = 'agy-tab', configOptions = opts_of('default') } },
+    { expect = '"session/prompt"' }, -- id = 3
+    acp.tool_call('c0', 'ls'), ask('c0', 'ls'),
+    acp.tool_update('c0', 'completed', { content = { acp.text_content('a.txt') } }),
+    { expect = '"accept-edits"' }, { respond = { configOptions = opts_of('accept-edits') } },
+    { expect = '"value":"auto"' }, { respond = { configOptions = opts_of('auto') } },
+    acp.tool_call('c1', 'git status 2>/dev/null'), ask('c1', 'git status 2>/dev/null'),
+    acp.tool_call('c2', 'echo hi > out.txt'), ask('c2', 'echo hi > out.txt'),
+    acp.tool_call('c3', 'rm -rf build'), ask('c3', 'rm -rf build'),
+    acp.tool_call('c4', 'sudo make install'), ask('c4', 'sudo make install'),
+    acp.chunk('done'), { respond = { stopReason = 'end_turn' }, to = 3 }
+  ))
+  local s = session.open({ cwd = dir, agent = 'agy' })
+  s:send('clean up')
+  assert(wait(function() return s.state == 'waiting' and #s.pending_permissions == 1 end, 5000))
+  eq(s:answer(s.pending_permissions[1].request_id, true), true)
+  assert(wait(function() return s.state == 'busy' and #s.pending_permissions == 0 end, 5000))
+  mode_ui.cycle(s) -- accept-edits
+  mode_ui.cycle(s) -- auto
+  local seen = {}
+  assert(wait(function()
+    local p = s.pending_permissions[1]
+    if s.state == 'waiting' and p then
+      seen[#seen + 1] = p.description
+      s:answer(p.request_id, false)
+    end
+    return s.state == 'done'
+  end, 5000))
+  eq({ seen, s.mode, s.events[#s.events].text }, { { 'rm -rf build', 'sudo make install' }, 'auto', 'done' })
+  local answers = vim.tbl_filter(function(m) return m.result and m.result.outcome end, acp.ins(lg))
+  eq(vim.tbl_map(function(m) return m.result.outcome.optionId end, answers), { 'allow', 'allow', 'allow', 'deny', 'deny' })
+end
+
 T['resuming a parked agy session restores auto mode before sending the prompt'] = function()
   local auto_opts = agy_config_options('gemini-4-neon', 'high', true)
   auto_opts[3].currentValue = 'auto'
