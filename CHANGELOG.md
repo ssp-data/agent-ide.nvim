@@ -4,6 +4,10 @@ All notable changes to Agent-IDE.nvim are listed here. The format follows [Keep 
 
 ## [Unreleased]
 
+### Changed
+
+- The model picker still opens at once with the known models, and now looks for new ones in the background each time (at most once an hour), so a model that came with a Claude Code update is there the next time you open it, also in a parked session. A running session keeps the list of its own Claude.
+
 ### Fixed
 
 - Neovim could abort (`grid_line_flush` assertion in Neovim 0.12) when the terminal shrank, for example on a new tmux pane, while the drawer's legend or the search picker was open: both now move or reopen after Neovim's resize instead of during it.

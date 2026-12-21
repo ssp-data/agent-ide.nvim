@@ -333,27 +333,40 @@ T['fetch timeout: nothing recorded, the child that never answers is ended'] = fu
   eq(models.latest(), nil)
 end
 
-T['a stale latest list is refreshed in the background, once per Neovim'] = function()
+T['the picker opens with the known list and looks for new models behind it, once an hour'] = function()
   local log = script({ { initialize = ANSWER } })
-  vim.fn.mkdir(dir .. '/state/agent-ide', 'p')
-  vim.fn.writefile({ vim.json.encode({ version = 1, at = os.time() - 8 * 86400, claude_version = '2.1.306',
-    models = { { value = 'beta', name = 'Beta 1' } } }) }, file())
-  local done = false
-  models.load(function() done = true end)
-  assert(wait(function() return done end))
+  models.record({ { value = 'beta', name = 'Beta 1' } }, '2.1.306') -- recent, same version
   local s = new()
   mode.pick_model(s)
-  eq(#picked, 1) -- at once, with the stale list
+  eq(#picked, 1) -- at once, with the known list
   eq(picked[1].rows, { '  Beta 1' })
-  assert(wait(function() return models.latest() and #models.latest() == 5 end))
-  assert(wait(function() return #vim.json.decode(table.concat(vim.fn.readfile(file()), '\n')).models == 5 end))
+  assert(wait(function() return #models.latest() == 5 end))
+  assert(wait(function()
+    return vim.uv.fs_stat(file()) and #vim.json.decode(table.concat(vim.fn.readfile(file()), '\n')).models == 5
+  end))
   assert(wait(function() return not children() end))
-  -- made stale again: no second refresh in this Neovim
-  models.record({ { value = 'beta', name = 'Beta 1' } }, '1.0.0')
+  eq(#picked, 1) -- the answer opens nothing
+  -- the next time: the new list, and no second check
   vim.fn.writefile({}, log)
   mode.pick_model(s)
+  eq(picked[2].rows, ROWS)
   vim.wait(300, function() return false end, 10)
   eq(#fake.log(log), 0)
+  -- once the interval is over it checks again
+  local orig = mode._recheck_ms
+  mode._recheck_ms = 0
+  mode.pick_model(s)
+  mode._recheck_ms = orig
+  assert(wait(function() return #fake.log(log) > 0 end))
+end
+
+T['a newer latest list wins over the session\'s own only while no process runs'] = function()
+  local s = new()
+  s.models, s.models_at = { { value = 'beta', name = 'Beta 1' } }, os.time() - 60
+  models.record(vim.deepcopy(LIST), '2.1.306')
+  eq(mode.rows(s), ROWS)
+  s._alive = function() return true end
+  eq(mode.rows(s), { '  Beta 1' })
 end
 
 -- Display ------------------------------------------------------------------------------------

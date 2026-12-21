@@ -172,7 +172,7 @@ local function initialized(s, r)
   local models = require('agent-ide.claude.models')
   local list = models.normalize(r.models)
   if list then
-    s.models = list
+    s.models, s.models_at = list, os.time()
     models.record(list, type(r.claude_code_version) == 'string' and r.claude_code_version or nil)
   end
   if type(r.commands) == 'table' and not (type(s.slash_commands) == 'table' and #s.slash_commands > 0) then
