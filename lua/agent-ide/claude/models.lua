@@ -82,16 +82,6 @@ function M.latest()
   return latest.models, { at = latest.at, claude_version = latest.claude_version }
 end
 
----The latest list is older than STALE_DAYS or from another Claude Code version than `installed`
----(false when there is none: that case is a fetch of its own, see ui/mode.lua).
----@param installed string|nil
----@return boolean
-function M.stale(installed)
-  if not latest then return false end
-  if os.time() - latest.at > M.STALE_DAYS * 86400 then return true end
-  return installed ~= nil and latest.claude_version ~= nil and installed ~= latest.claude_version
-end
-
 -- `claude-x-1-20250101`, `claude-x-1[1m]` -> `claude-x-1`.
 local function base(id) return (id:gsub('%[.-%]$', ''):gsub('%-%d%d%d%d%d%d%d%d$', '')) end
 

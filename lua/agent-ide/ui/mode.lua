@@ -137,10 +137,18 @@ end
 
 M._wait_ms = 1500
 M._acp_wait_ms = 10000
-local refreshed = false
+M._recheck_ms = 60 * 60 * 1000 -- the picker asks Claude for new models at most this often
+local checked_at -- vim.uv.now() of the last background check, nil before the first
 
 local function claude_models() return require('agent-ide.claude.models') end
-local function known_claude(s) return (s and s.models) or claude_models().latest() end
+-- The list for `s`: its own process's while that runs; without a process the latest list when
+-- that is newer (the next process is a new Claude Code).
+local function known_claude(s)
+  local list, info = claude_models().latest()
+  if not (s and s.models) then return list end
+  if list and s.models_at and info.at > s.models_at and not s:_alive() then return list end
+  return s.models
+end
 local function one_line(t) return (tostring(t or ''):gsub('%s*\n%s*', ' ')) end
 
 ---What the picker offers `s`.
@@ -312,11 +320,14 @@ function M.pick_model(s, on_pick)
   local fetch = require('agent-ide.claude.models_fetch')
   local cfg = claude_cfg().models
   if known_claude(s) or (type(cfg) == 'table' and #cfg > 0) then
-    if not refreshed and not fetch.busy() and claude_models().stale(require('agent-ide.claude.version').found()) then
-      refreshed = true
+    -- open at once with the known list; look for new models behind it, for the next time
+    open_picker(s, on_pick)
+    local now = vim.uv.now()
+    if claude_models().latest() and not fetch.busy() and (not checked_at or now - checked_at >= M._recheck_ms) then
+      checked_at = now
       fetch.fetch()
     end
-    return open_picker(s, on_pick)
+    return
   end
   local buf, win = vim.api.nvim_get_current_buf(), vim.api.nvim_get_current_win()
   local tick, opened = vim.b[buf].changedtick, false
@@ -330,7 +341,7 @@ function M.pick_model(s, on_pick)
   vim.defer_fn(open, M._wait_ms)
 end
 
-function M._reset() refreshed = false end
+function M._reset() checked_at = nil end
 
 function M.control_error(s)
   local e = s.control_error
