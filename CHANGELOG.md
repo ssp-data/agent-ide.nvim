@@ -6,6 +6,7 @@ All notable changes to Agent-IDE.nvim are listed here. The format follows [Keep 
 
 ### Fixed
 
+- Neovim could abort (`grid_line_flush` assertion in Neovim 0.12) when the terminal shrank, for example on a new tmux pane, while the drawer's legend or the search picker was open: both now move or reopen after Neovim's resize instead of during it.
 - Antigravity (`agy`) `auto` mode no longer prompts on safe shell commands redirecting to `/dev/null` (`2>/dev/null`, `>/dev/null`, etc.; writes to raw devices like `/dev/sda` still ask), tools reported with `kind = "other"` or a namespaced tool name, resumed sessions where `agy` resets `session/resume` back to `default`, or keeper reattaches with an already-waiting safe ask (keepers now also track the session's active mode across log rollover).
 
 ## [0.4.0] - 2026-12-16

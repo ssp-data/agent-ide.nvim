@@ -310,7 +310,10 @@ T['a resize keeps query, scope, kinds and selection'] = function()
   wait_for(function() return vim.deep_equal(state().kinds, { 'prompt' }) and #state().hits == 2 end, 'prompts')
   child.type_keys('<C-n>')
   eq(state().sel, 2)
-  child.lua('vim.api.nvim_exec_autocmds("VimResized", {})')
+  -- not rebuilt inside VimResized itself (Neovim runs it mid-resize, before its redraw), only after
+  local input = state().wins.input
+  eq(child.lua_get('(function(w) vim.api.nvim_exec_autocmds("VimResized", {}); return vim.api.nvim_win_is_valid(w) end)(...)', { input }), true)
+  wait_for(function() local s = state(); return s ~= vim.NIL and s.wins.input ~= input end, 'rebuilt after')
   wait_for(function() local s = state(); return s ~= vim.NIL and s.query == 'release' and #s.hits == 2 end, 'reopened')
   eq(state().kinds, { 'prompt' })
   eq(state().scope, 'all')

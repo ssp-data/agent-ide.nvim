@@ -185,8 +185,19 @@ end
 setup_autocmds = function()
   if augroup then return end
   augroup = api.nvim_create_augroup('agent-ide.drawer_legend', { clear = true })
-  api.nvim_create_autocmd({ 'WinResized', 'VimResized', 'TabEnter' }, { group = augroup, callback = function()
+  api.nvim_create_autocmd({ 'WinResized', 'TabEnter' }, { group = augroup, callback = function()
     if S.win or drawer_win() then M.update() end
+  end })
+  -- VimResized runs inside Neovim's screen resize, before its redraw: moving windows there
+  -- tripped an assertion in Neovim 0.12 (grid_line_flush), so the update waits for the resize
+  local pending = false
+  api.nvim_create_autocmd('VimResized', { group = augroup, callback = function()
+    if pending then return end
+    pending = true
+    vim.schedule(function()
+      pending = false
+      if S.win or drawer_win() then M.update() end
+    end)
   end })
   api.nvim_create_autocmd('TabLeave', { group = augroup, callback = M.close })
   api.nvim_create_autocmd('WinClosed', { group = augroup, callback = function(ev)

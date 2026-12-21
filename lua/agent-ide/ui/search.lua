@@ -332,11 +332,17 @@ function M.open(opts)
     end)
   end })
   api.nvim_create_autocmd('VimResized', { group = P.augroup, callback = function()
-    -- reopen at the new size with what was chosen: query, scope, kinds, selection
-    local o = vim.tbl_extend('force', P.opts, { query = query(), scope = P.scope, project = P.project,
-      kind_set = P.kind_set, sel = P.sel })
-    M.close()
-    M.open(o)
+    -- reopen at the new size with what was chosen: query, scope, kinds, selection; after the
+    -- resize, as VimResized runs inside it, before Neovim's redraw (closing and opening windows
+    -- there tripped an assertion in Neovim 0.12, grid_line_flush)
+    local mine = P
+    vim.schedule(function()
+      if P ~= mine then return end
+      local o = vim.tbl_extend('force', P.opts, { query = query(), scope = P.scope, project = P.project,
+        kind_set = P.kind_set, sel = P.sel })
+      M.close()
+      M.open(o)
+    end)
   end })
   P.unsub = search.on_ready(function() if P then run() end end)
   local mine = P

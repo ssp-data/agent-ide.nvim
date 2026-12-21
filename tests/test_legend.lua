@@ -176,6 +176,28 @@ T['hidden while the drawer is too small, back when it grows'] = function()
   eq(float().lines, { 'W input B running I idle', '. parked D done F failed' })
 end
 
+T['a screen resize moves it after the resize, never during it'] = function()
+  start()
+  wait_for(function() return float() ~= vim.NIL end, 'legend')
+  -- Neovim runs VimResized inside its resize, before the redraw; changing windows there tripped
+  -- an assertion in Neovim 0.12 (grid_line_flush). The VimResized handler below runs after the
+  -- legend's own: the legend must still be untouched at that point.
+  local before = child.lua_get('vim.api.nvim_win_get_config(require("agent-ide.ui.drawer_legend")._state().win)')
+  child.lua([[
+    _G.during = nil
+    vim.api.nvim_create_autocmd('VimResized', { once = true, callback = function()
+      local w = require('agent-ide.ui.drawer_legend')._state().win
+      _G.during = w and vim.api.nvim_win_is_valid(w) and vim.api.nvim_win_get_config(w) or false
+    end })
+    vim.o.lines = vim.o.lines - 4
+  ]])
+  local during = child.lua_get('_G.during')
+  eq(during.row, before.row)
+  eq(during.height, before.height)
+  wait_for(function() local f = float(); return f ~= vim.NIL and f.row == f.drawer_h - f.height end, 'moved after')
+  eq(float().row < before.row, true)
+end
+
 T['closed with the drawer, on tab leave and with the tab; back when the drawer is'] = function()
   start()
   wait_for(function() return float() ~= vim.NIL end, 'legend')
